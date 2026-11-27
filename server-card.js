@@ -2,7 +2,7 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox) und NAS
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.0.1';
+const SC_VERSION = '1.1.0';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
@@ -240,9 +240,9 @@ class ServerCard extends HTMLElement {
     const c = this._c;
     let body = this._header();
     body += this._values();
-    if (this._hasValues() && c.show_history !== false && this._isOpen('history')) body += this._historyChart();
     if (c.message.entity) body += this._message();
-    if (c.network.items.length) body += this._network();
+    if (this._hasValues() && c.show_history !== false) body += this._section('history', 'Verlauf', `${Number(c.history_hours) || 24} h`, () => this._historyChart());
+    if (c.network.items.some((x) => x.entity)) body += this._section('network', 'Netzwerk', this._networkInfo(), () => this._network());
     if (c.guests.items.length) body += this._section('guests', 'Gäste', this._guestsInfo(), () => this._guests());
     if (c.drives.items.length) body += this._section('drives', 'Laufwerke', this._drivesInfo(), () => this._drives());
     if (c.storage.items.length) body += this._section('storage', 'Speicher', this._storageInfo(), () => this._storage());
@@ -336,15 +336,12 @@ class ServerCard extends HTMLElement {
   _values() {
     if (!this._hasValues()) return '';
     const c = this._c, h = c.host, t = c.thresholds;
-    const hist = c.show_history !== false;
-    const open = this._isOpen('history');
-    const pfeil = hist ? this._icon(`mdi:chevron-${open ? 'up' : 'down'}`, null, 16, ';opacity:.6') : '<span></span>';
-    const zeile = (label, balken, wert, rechts) => `<div class="wz"><span class="dim">${label}</span><div class="bar">${balken}</div><span class="r nw">${wert}</span>${rechts}</div>`;
+    const zeile = (label, balken, wert) => `<div class="wz"><span class="dim">${label}</span><div class="bar">${balken}</div><span class="r nw">${wert}</span></div>`;
     let out = '';
     if (h.cpu_entity) {
       const cpu = this._n0(h.cpu_entity);
       const col = cpu >= t.cpu_crit ? SC_COL.red : cpu >= t.cpu_warn ? SC_COL.yellow : SC_COL.blue;
-      out += zeile('CPU', `<div style="width:${Math.min(cpu, 100)}%;background:${col}"></div>`, `${Math.round(cpu)} %`, pfeil);
+      out += zeile('CPU', `<div style="width:${Math.min(cpu, 100)}%;background:${col}"></div>`, `${Math.round(cpu)} %`);
     }
     const r = this._ram();
     if (!isNaN(r.pct)) {
@@ -365,9 +362,9 @@ class ServerCard extends HTMLElement {
         const [rc, ri] = r.free < t.ram_free_crit ? [SC_COL.red, 'mdi:alert-circle'] : r.free < t.ram_free_warn ? [SC_COL.yellow, 'mdi:alert'] : [SC_COL.green, 'mdi:check-circle'];
         wert = `${this._icon(ri, rc, 14, ';vertical-align:-2px')} ${this._fmt(r.free)} frei von ${this._g1(r.tot)} GB`;
       } else wert = `${Math.round(r.pct)} %`;
-      out += zeile('RAM', segs, wert, h.cpu_entity ? '<span></span>' : pfeil);
+      out += zeile('RAM', segs, wert);
     }
-    return hist ? `<div class="tap" data-act="toggle:history">${out}</div>` : `<div>${out}</div>`;
+    return `<div>${out}</div>`;
   }
 
   _historyChart() {
@@ -400,9 +397,22 @@ class ServerCard extends HTMLElement {
     return `${a >= 100 ? this._fmt(v, 0) : a >= 10 ? this._fmt(v, 1) : this._fmt(v, 2)} ${scEsc(this._c.network.unit)}`;
   }
 
+  _netColor(it, i) { return it.color || [SC_COL.blue, SC_COL.orange, SC_COL.green, SC_COL.grey][i % 4]; }
+
+  _networkInfo() {
+    const n = this._c.network;
+    const items = n.items.filter((x) => x.entity);
+    const parts = items.map((it, i) => {
+      const v = this._num(it.entity) * this._rateFactor(it.entity);
+      const sym = it.symbol ?? (items.length === 2 ? ['↓', '↑'][i] : `${it.name || ''}`);
+      const a = Math.abs(v);
+      return `${scEsc(sym)} ${isNaN(v) ? '–' : a >= 100 ? this._fmt(v, 0) : a >= 10 ? this._fmt(v, 1) : this._fmt(v, 2)}`;
+    });
+    return `${parts.join(' · ')} ${scEsc(n.unit)}`;
+  }
+
   _network() {
     const c = this._c, n = c.network;
-    const open = this._isOpen('network');
     const ids = n.items.map((x) => x.entity).filter(Boolean);
     const mini = this._histData('mini', ids, Number(n.mini_hours) || 1, 60);
     let rows = '';
@@ -410,15 +420,12 @@ class ServerCard extends HTMLElement {
       if (!it.entity) return;
       const f = this._rateFactor(it.entity);
       const v = this._num(it.entity) * f;
-      const col = it.color || [SC_COL.blue, SC_COL.orange, SC_COL.green, SC_COL.grey][i % 4];
+      const col = this._netColor(it, i);
       const d = mini ? (mini[ids.indexOf(it.entity)] || []).map(([x, y]) => [x, y * f]) : [];
       rows += `<div class="nz"><span class="nw">${scEsc(it.name || this._st(it.entity)?.attributes?.friendly_name || it.entity)}</span>
-        <div class="spark">${scSpark(d, col, Number(n.mini_hours) || 1)}</div><span class="r nw">${isNaN(v) ? '–' : this._rate(v)}</span>
-        ${i === 0 ? this._icon(`mdi:chevron-${open ? 'up' : 'down'}`, null, 16, ';opacity:.6') : '<span></span>'}</div>`;
+        <div class="spark">${scSpark(d, col, Number(n.mini_hours) || 1)}</div><span class="r nw">${isNaN(v) ? '–' : this._rate(v)}</span></div>`;
     });
-    let chart = '';
-    if (open) chart = this._networkChart(Number(c.history_hours) || 24, this._width - 28, 'net');
-    return `<div class="netz tap" data-act="toggle:network">${rows}</div>${chart}`;
+    return `<div class="klein dim">Live · Minikurve ${Number(n.mini_hours) || 1} h</div>${rows}${this._networkChart(Number(c.history_hours) || 24, this._width - 28, 'net')}`;
   }
 
   _networkChart(hours, width, key) {
@@ -430,7 +437,7 @@ class ServerCard extends HTMLElement {
     const dual = n.dual_axis && items.length === 2;
     const series = items.map((it, i) => {
       const f = this._rateFactor(it.entity);
-      return { name: it.name || it.entity, color: it.color || [SC_COL.blue, SC_COL.orange, SC_COL.green, SC_COL.grey][i % 4], axis: dual ? i : 0, unit: n.unit, data: data[i].map(([x, y]) => [x, y * f]) };
+      return { name: it.name || it.entity, color: this._netColor(it, i), axis: dual ? i : 0, unit: n.unit, data: data[i].map(([x, y]) => [x, y * f]) };
     });
     const link = `<div class="link tap" data-act="hist:${scEsc(ids.join(','))}">Verlauf in Home Assistant öffnen ›</div>`;
     return `<div class="chart">${scChart({ series, hours, width, height: 150, axes: dual ? [{ min: 0 }, { min: 0 }] : [{ min: 0 }], values: key !== 'net', fmt: (v) => this._g1(v) })}${key === 'net' ? link : ''}</div>`;
@@ -786,7 +793,7 @@ function scSpark(data, color, hours) {
 function scChart({ series, hours, width, height, axes, fmt, values = true }) {
   const W = Math.max(Math.round(width), 200), H = height;
   const dual = axes.length > 1;
-  const pl = 30, pr = dual ? 34 : 8, pt = 6, pb = 18;
+  const pl = 30, pr = dual ? 34 : 12, pt = 6, pb = 20;
   const end = Date.now(), start = end - hours * 3600000;
   const n = Math.min(Math.round((W - pl - pr) / 2), 240);
   const bs = series.map((s) => scBucket(s.data || [], start, end, n));
@@ -810,11 +817,10 @@ function scChart({ series, hours, width, height, axes, fmt, values = true }) {
   const stepH = steps.find((s) => hours / s <= Math.max(3, Math.floor((W - pl - pr) / 60))) || 168;
   const first = new Date(start);
   first.setMinutes(0, 0, 0);
-  if (stepH >= 24) first.setHours(0);
-  for (let t = first.getTime(); t <= end; t += stepH * 3600000) {
-    if (t < start) continue;
+  for (let t = first.getTime() + 3600000; t <= end; t += 3600000) {
     const d = new Date(t);
-    if (stepH < 24 && d.getHours() % stepH) continue;
+    if (stepH < 24 ? d.getHours() % stepH : (d.getHours() !== 0 || Math.round((t - first.getTime()) / 86400000) % (stepH / 24))) continue;
+    if (X(t) < pl + 12 || X(t) > W - pr - 12) continue;
     const lab = stepH >= 24 ? d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : `${String(d.getHours()).padStart(2, '0')}:00`;
     g += `<line x1="${X(t)}" x2="${X(t)}" y1="${H - pb}" y2="${H - pb + 3}" class="gl"/><text x="${X(t)}" y="${H - 4}" text-anchor="middle">${lab}</text>`;
   }
@@ -885,12 +891,12 @@ const SC_CSS = `
   .kw { display:flex; gap:4px; align-items:center; }
   .chip { background:none; border:1px solid var(--divider-color); border-radius:50%; width:32px; height:32px; padding:0;
     display:flex; align-items:center; justify-content:center; color:var(--primary-text-color); cursor:pointer; }
-  .wz { display:grid; grid-template-columns:34px 1fr 124px 16px; gap:8px; align-items:center; margin-top:6px; }
+  .wz { display:grid; grid-template-columns:34px 1fr 124px; gap:8px; align-items:center; margin-top:6px; }
   .bar { display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--divider-color); }
   .mb { height:6px; border-radius:3px; overflow:hidden; background:var(--divider-color); }
   .mb > div { height:6px; }
   .meld { font-size:11px; opacity:.6; margin-top:6px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .nz { display:grid; grid-template-columns:72px 1fr 92px 16px; gap:8px; align-items:center; margin-top:6px; }
+  .nz { display:grid; grid-template-columns:72px 1fr 92px; gap:8px; align-items:center; margin-top:6px; }
   .spark svg { width:100%; height:18px; display:block; }
   .bk { display:flex; align-items:center; gap:6px; padding:8px 0 4px; margin-top:8px; border-top:1px solid var(--divider-color); }
   .bt { flex:1; font-size:13px; font-weight:500; } .bi { font-size:12px; opacity:.75; }
@@ -1029,7 +1035,7 @@ const SC_LABELS = {
   backup_max_age: 'Backup: Warnung nach', drive_temp_warn: 'Laufwerk: Warnung ab',
   key: 'Kennung (Teil der Entitäts-ID)', id: 'Nummer (z. B. VM-ID)', color: 'Farbe (#RRGGBB, leer = automatisch)', kind_g: 'Art',
   used_entity: 'Belegt', total_entity: 'Gesamt', status_d: 'Status', temperature_d: 'Temperatur', sectors_entity: 'Fehlerhafte Sektoren', life_entity: 'Restlebensdauer',
-  name_i: 'Name',
+  name_i: 'Name', symbol: 'Kürzel in der Kurzinfo (z. B. ↓)',
 };
 
 const SC_LISTS = [
@@ -1047,7 +1053,7 @@ const SC_LISTS = [
   {
     path: ['network', 'items'], title: 'Netzwerk', add: '+ Linie hinzufügen',
     hint: 'z. B. Download und Upload. Die Einheit wird anhand der Entität umgerechnet.',
-    schema: [{ name: 'entity', selector: scE('sensor') }, { type: 'grid', name: '', schema: [{ name: 'name', selector: { text: {} } }, { name: 'color', selector: { text: {} } }] }],
+    schema: [{ name: 'entity', selector: scE('sensor') }, { type: 'grid', name: '', schema: [{ name: 'name', selector: { text: {} } }, { name: 'symbol', selector: { text: {} } }, { name: 'color', selector: { text: {} } }] }],
     item: () => ({ entity: '', name: '' }),
     head: (x) => [x.name || x.entity || 'Neue Linie', x.entity || ''],
   },

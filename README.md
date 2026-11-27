@@ -118,12 +118,12 @@ storage:
 | `name`, `icon` | je Typ | Titel und Symbol |
 | `url` | – | Weboberfläche für langes Drücken auf die Kopfzeile |
 | `history_hours` | `24` | Zeitraum der Verläufe in Stunden |
-| `show_history` | `true` | CPU/RAM-Verlauf per Tipp aufklappbar; `false` blendet ihn ganz aus |
+| `show_history` | `true` | Abschnitt „Verlauf“ für CPU/RAM; `false` blendet ihn ganz aus |
 | `state_storage` | `browser` | `browser` oder `helper` (Auf-/Zu-Zustand in den Helfern unter `helpers`) |
 | `host.*` | – | `status_entity`, `online_state`, `uptime_entity` (Zeitstempel oder Dauer), `temperature_entity`, `update_entity`, `backup_entity`, `backup_problem_entity`, `cpu_entity`, `ram_used_entity`, `ram_free_entity`, `ram_total_entity`, `ram_total` (fester Wert in GB), `ram_percent_entity` |
 | `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168) |
 | `controls` | – | `fan_entity`, `restart_entity`, `shutdown_entity` |
-| `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `color` |
+| `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `symbol` (Kürzel in der Kurzinfo, bei zwei Linien automatisch ↓ und ↑), `color` |
 | `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `color`, `kind` (`vm`/`ct`, sonst automatisch) |
 | `drives` | – | `ok_states` (Standard `normal, initialized, ok, healthy`), `items` mit `name`, `status_entity`, `temperature_entity`, `sectors_entity`, `life_entity` |
 | `storage` | – | `items` mit `name`, `entity` (Prozent), `used_entity`, `total_entity` |
