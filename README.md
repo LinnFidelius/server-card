@@ -1,0 +1,143 @@
+# Server Card
+
+Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox) mit seinen Gästen oder ein NAS mit Laufwerken und Volumes. Die wichtigsten Werte stehen in wenigen Zeilen, Details lassen sich bereichsweise aufklappen.
+
+<img src="docs/vorschau.png" width="100%" alt="Vorschau Hypervisor und NAS">
+
+## Funktionen
+
+- Kopfzeile mit Status, Laufzeit, Temperatur, Backup-Alter und Update-Hinweis; Warnsymbole erscheinen nur bei Problemen (wenig RAM frei, Speicher fast voll, Backup zu alt, Laufwerk auffällig)
+- CPU- und RAM-Zeile; beim Hypervisor zeigt der RAM-Balken je laufendem Gast ein Segment in dessen Farbe
+- Verlauf für CPU/RAM und Netzwerk mit einstellbarem Zeitraum (Standard 24 h), eigene Diagramme ohne weitere Karten
+- Meldungszeile (z. B. ein `input_text` einer Automation), Tippen zeigt die letzten Meldungen
+- Netzwerk: Live-Zeilen mit Minikurve, Einheiten werden automatisch umgerechnet (z. B. kB/s → Mbit/s), Verlauf mit getrennten y-Achsen
+- Gäste: Maximalbelegung mit Überbuchungs-Anzeige, Zeile je Gast mit CPU, RAM, GB und Laufzeit; Tippen öffnet Starten, Herunterfahren (nur VM), Neustart und Stoppen mit Rückfrage
+- Laufwerke: Tabelle mit Status, Temperatur, Sektoren und Restlebensdauer; Temperaturverlauf je Laufwerk oder für alle
+- Speicher: Balken mit belegt/gesamt (GB bzw. TB) und Prozent
+- Lüfter-Pop-up (Auswahl-Entität, aktiver Modus hervorgehoben, Umschalten mit Rückfrage) und Energie-Pop-up (Neustart/Aus mit Rückfrage)
+- Auf-/Zu-Zustand wahlweise nur im Browser oder in `input_boolean`-Helfern (gilt dann auf allen Geräten)
+- Langes Drücken auf die Kopfzeile öffnet die Weboberfläche
+- Läuft in jedem Dashboard, auch in Strategie-Dashboards, weil keine Vorlagen in der Dashboard-Konfiguration nötig sind
+- Grafischer Editor, Gäste lassen sich automatisch suchen
+
+Alle Bereiche erscheinen nur, wenn sie konfiguriert sind. Der Typ (`hypervisor` oder `nas`) legt nur Standard-Symbol und -Titel fest; jeder Bereich ist bei beiden Typen nutzbar.
+
+## Installation über den Marketplace
+
+Ab Home Assistant 2026.11 (vorher HACS):
+
+1. Einstellungen → Marketplace → „Über Link hinzufügen“
+2. Repository: `https://github.com/LinnFidelius/server-card`, Typ: Dashboard
+3. „Server Card“ installieren und die App neu laden
+4. Karte hinzufügen → „Server“
+
+Mit HACS vor 2026.11 genauso über „Benutzerdefinierte Repositories“.
+
+## Updates
+
+Neue Versionen erscheinen als GitHub-Release. Der Marketplace zeigt sie als Update an; nach dem Aktualisieren die App bzw. den Browser neu laden.
+
+## Beispiel: Hypervisor (Proxmox)
+
+Die Gäste-Entitäten werden aus Kennung + Endung gebildet. Die Standard-Endungen passen zur Proxmox-Integration mit deutschen Entitätsnamen (`sensor.<kennung>_status`, `_cpu_auslastung`, `_arbeitsspeicher_auslastung_2`, `_maximale_arbeitsspeicher_auslastung`, `_betriebszeit`, `button.<kennung>_starten` …) und lassen sich unter `guests.suffixes` anpassen.
+
+```yaml
+type: custom:server-card
+kind: hypervisor
+name: Proxmox
+url: https://proxmox.local:8006
+host:
+  status_entity: sensor.pve_status
+  uptime_entity: sensor.pve_betriebszeit
+  backup_entity: sensor.pve_letztes_backup
+  backup_problem_entity: binary_sensor.pve_backup_status
+  cpu_entity: sensor.pve_cpu_auslastung
+  ram_used_entity: sensor.pve_arbeitsspeicher_auslastung
+  ram_total_entity: sensor.pve_maximale_arbeitsspeicher_auslastung
+  ram_percent_entity: sensor.pve_arbeitsspeicher_auslastung_2
+message:
+  entity: input_text.ram_meldung
+guests:
+  reserve: 3.5            # GB, die der Host selbst braucht
+  footer: "Abschaltreihenfolge: VM B → CT C"
+  items:
+    - { key: vm_a, id: 100, name: VM A }
+    - { key: ct_c, id: 200, name: CT C, color: "#C6E0B4" }
+storage:
+  items:
+    - name: local-zfs
+      entity: sensor.storage_local_zfs_speicherauslastung_in_prozent
+      used_entity: sensor.storage_local_zfs_belegter_speicherplatz
+      total_entity: sensor.storage_local_zfs_gesamter_speicherplatz
+```
+
+## Beispiel: NAS
+
+```yaml
+type: custom:server-card
+kind: nas
+name: NAS
+url: https://nas.local:5001
+host:
+  temperature_entity: sensor.nas_temperatur
+  uptime_entity: sensor.nas_letzter_start
+  update_entity: update.nas_dsm_update
+  cpu_entity: sensor.nas_cpu_auslastung_gesamt
+  ram_total_entity: sensor.nas_speicher_gesamt_real
+  ram_free_entity: sensor.nas_speicher_verfugbar_real
+  ram_percent_entity: sensor.nas_speichernutzung_real
+controls:
+  fan_entity: select.nas_lufterdrehzahl_modus
+  restart_entity: button.nas_reboot
+  shutdown_entity: button.nas_shutdown
+network:
+  unit: Mbit/s
+  items:
+    - { entity: sensor.nas_download_durchsatz, name: Download }
+    - { entity: sensor.nas_upload_durchsatz, name: Upload }
+drives:
+  items:
+    - name: Laufwerk 1
+      status_entity: sensor.nas_drive_1_status
+      temperature_entity: sensor.nas_drive_1_temperatur
+      sectors_entity: binary_sensor.nas_drive_1_max_fehlerhafte_sektoren_uberschritten
+      life_entity: binary_sensor.nas_drive_1_unterhalb_der_mindestrestlebensdauer
+storage:
+  items:
+    - name: Volume 1
+      entity: sensor.nas_volume_1_volume_nutzung
+      used_entity: sensor.nas_volume_1_belegter_speicherplatz
+      total_entity: sensor.nas_volume_1_gesamtgrosse
+```
+
+## Alle Optionen
+
+| Option | Standard | Beschreibung |
+|---|---|---|
+| `kind` | `hypervisor` | `hypervisor` oder `nas` (Standard-Symbol und -Titel) |
+| `name`, `icon` | je Typ | Titel und Symbol |
+| `url` | – | Weboberfläche für langes Drücken auf die Kopfzeile |
+| `history_hours` | `24` | Zeitraum der Verläufe in Stunden |
+| `state_storage` | `browser` | `browser` oder `helper` (Auf-/Zu-Zustand in den Helfern unter `helpers`) |
+| `host.*` | – | `status_entity`, `online_state`, `uptime_entity` (Zeitstempel oder Dauer), `temperature_entity`, `update_entity`, `backup_entity`, `backup_problem_entity`, `cpu_entity`, `ram_used_entity`, `ram_free_entity`, `ram_total_entity`, `ram_total` (fester Wert in GB), `ram_percent_entity` |
+| `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168) |
+| `controls` | – | `fan_entity`, `restart_entity`, `shutdown_entity` |
+| `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `color` |
+| `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `color`, `kind` (`vm`/`ct`, sonst automatisch) |
+| `drives` | – | `ok_states` (Standard `normal, initialized, ok, healthy`), `items` mit `name`, `status_entity`, `temperature_entity`, `sectors_entity`, `life_entity` |
+| `storage` | – | `items` mit `name`, `entity` (Prozent), `used_entity`, `total_entity` |
+| `helpers` | – | `history`, `network`, `guests`, `drives`, `storage` (`input_boolean`) |
+| `thresholds` | siehe Editor | `ram_free_warn` 4, `ram_free_crit` 2 (GB), `cpu_warn` 75, `cpu_crit` 90, `storage_warn` 85, `storage_crit` 95, `guest_cpu_warn` 90, `guest_ram_crit` 95 (%), `backup_max_age` 26 (h), `drive_temp_warn` 55 (°C) |
+
+Größen werden anhand der Einheit der Entität in GB umgerechnet (MB, GiB, TB …) und wie in Home Assistant angezeigt.
+
+## Hinweise
+
+- Code und Texte dieses Projekts wurden mit Claude (KI von Anthropic) erstellt und vom Betreiber des Repositorys geprüft und getestet.
+- Privates Hobbyprojekt ohne Gewähr und ohne Support-Zusage. Nutzung auf eigene Verantwortung.
+- Kein offizielles Home-Assistant-Projekt und mit keinem Hersteller verbunden.
+- Die Karte liest Werte aus Home Assistant, ruft auf Tippen die dort vorhandenen Dienste auf und sendet keine Daten nach außen.
+
+## Lizenz
+
+MIT, siehe [LICENSE](LICENSE).
