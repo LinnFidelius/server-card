@@ -8,7 +8,8 @@ Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox)
 
 - Kopfzeile mit Status, Laufzeit, Temperatur, Backup-Alter und Update-Hinweis; Warnsymbole erscheinen nur bei Problemen (wenig RAM frei, Speicher fast voll, Backup zu alt, Laufwerk auffällig)
 - CPU- und RAM-Zeile; beim Hypervisor zeigt der RAM-Balken je laufendem Gast ein Segment in dessen Farbe
-- Verlauf für CPU/RAM und Netzwerk mit einstellbarem Zeitraum (Standard 24 h), eigene Diagramme ohne weitere Karten
+- Verlauf für CPU, RAM, Temperatur und Netzwerk mit einstellbarem Zeitraum (Standard 24 h), eigene Diagramme ohne weitere Karten; Tippen oder Ziehen im Diagramm zeigt die Werte an dieser Stelle
+- Beim Hypervisor zeigt der RAM-Verlauf je Gast eine gestapelte Fläche in dessen Farbe, dazu den Rest des Hosts
 - Meldungszeile (z. B. ein `input_text` einer Automation), Tippen zeigt die letzten Meldungen
 - Netzwerk: Live-Zeilen mit Minikurve, Einheiten werden automatisch umgerechnet (z. B. kB/s → Mbit/s), Verlauf mit getrennten y-Achsen
 - Gäste: Maximalbelegung mit Überbuchungs-Anzeige, Zeile je Gast mit CPU, RAM, GB und Laufzeit; Tippen öffnet Starten, Herunterfahren (nur VM), Neustart und Stoppen mit Rückfrage
@@ -121,7 +122,7 @@ storage:
 | `show_history` | `true` | Abschnitt „Verlauf“ für CPU/RAM; `false` blendet ihn ganz aus |
 | `state_storage` | `browser` | `browser` oder `helper` (Auf-/Zu-Zustand in den Helfern unter `helpers`) |
 | `host.*` | – | `status_entity`, `online_state`, `uptime_entity` (Zeitstempel oder Dauer), `temperature_entity`, `update_entity`, `backup_entity`, `backup_problem_entity`, `cpu_entity`, `ram_used_entity`, `ram_free_entity`, `ram_total_entity`, `ram_total` (fester Wert in GB), `ram_percent_entity` |
-| `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168) |
+| `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168), `position` (`values` unter CPU/RAM oder `guests` rechts neben der Summe im Bereich Gäste) |
 | `controls` | – | `fan_entity`, `restart_entity`, `shutdown_entity` |
 | `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `symbol` (Kürzel in der Kurzinfo, bei zwei Linien automatisch ↓ und ↑), `color` |
 | `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `color`, `kind` (`vm`/`ct`, sonst automatisch) |

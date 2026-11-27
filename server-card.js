@@ -2,12 +2,12 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox) und NAS
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.1.0';
+const SC_VERSION = '1.2.0';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
   '#CCFFFF', '#FFCC99', '#F8CBAD', '#FFC20D', '#BCDFCE', '#D9DEF2', '#FFEFCC', '#FF9999', '#7CE0DE', '#EF8D4B'];
-const SC_COL = { blue: '#5B9BD5', yellow: '#FFC20D', red: '#FF5B5B', green: '#99CC99', grey: '#8497B0', rest: '#EDEDED', orange: '#EF8D4B' };
+const SC_COL = { blue: '#5B9BD5', yellow: '#FFC20D', red: '#FF5B5B', green: '#99CC99', grey: '#8497B0', rest: '#EDEDED', orange: '#EF8D4B', ram: '#C6E0B4', temp: '#FF9999' };
 
 const SC_DEFAULTS = {
   kind: 'hypervisor',
@@ -22,7 +22,7 @@ const SC_DEFAULTS = {
     backup_entity: '', backup_problem_entity: '',
     cpu_entity: '', ram_used_entity: '', ram_free_entity: '', ram_total_entity: '', ram_percent_entity: '', ram_total: 0,
   },
-  message: { entity: '', hours: 168 },
+  message: { entity: '', hours: 168, position: 'values' },
   controls: { fan_entity: '', restart_entity: '', shutdown_entity: '' },
   network: { unit: 'Mbit/s', dual_axis: true, mini_hours: 1, items: [] },
   guests: {
@@ -240,14 +240,31 @@ class ServerCard extends HTMLElement {
     const c = this._c;
     let body = this._header();
     body += this._values();
-    if (c.message.entity) body += this._message();
-    if (this._hasValues() && c.show_history !== false) body += this._section('history', 'Verlauf', `${Number(c.history_hours) || 24} h`, () => this._historyChart());
+    const msgInGuests = c.message.position === 'guests' && c.guests.items.length;
+    if (c.message.entity && !msgInGuests) body += this._message();
+    if (this._hasHistory()) body += this._section('history', this._historyTitle(), `${Number(c.history_hours) || 24} h`, () => this._historyCharts());
     if (c.network.items.some((x) => x.entity)) body += this._section('network', 'Netzwerk', this._networkInfo(), () => this._network());
     if (c.guests.items.length) body += this._section('guests', 'Gäste', this._guestsInfo(), () => this._guests());
     if (c.drives.items.length) body += this._section('drives', 'Laufwerke', this._drivesInfo(), () => this._drives());
     if (c.storage.items.length) body += this._section('storage', 'Speicher', this._storageInfo(), () => this._storage());
-    const html = `<style>${SC_CSS}</style><ha-card><div class="sc">${body}</div></ha-card>`;
-    if (html !== this._html) { this._html = html; this.shadowRoot.innerHTML = html; }
+    if (body === this._html) return;
+    this._html = body;
+    if (!this._sc) {
+      this.shadowRoot.innerHTML = `<style>${SC_CSS}</style><ha-card><div class="sc"></div></ha-card>`;
+      this._sc = this.shadowRoot.querySelector('.sc');
+    }
+    scPatch(this._sc, body);
+    this._prefetch();
+  }
+
+  // Verläufe vorab laden, damit beim Aufklappen nichts springt
+  _prefetch() {
+    if (this._prefetched) return;
+    this._prefetched = true;
+    setTimeout(() => {
+      if (this._hasHistory()) this._historyCharts();
+      if (this._c.network.items.some((x) => x.entity)) this._networkChart(Number(this._c.history_hours) || 24, this._width - 28, 'net');
+    }, 1500);
   }
 
   _icon(i, col, size = 20, extra = '') {
@@ -355,7 +372,7 @@ class ServerCard extends HTMLElement {
         });
         segs += `<div style="width:${Math.max(r.used - sum, 0) / r.tot * 100}%;background:${SC_COL.rest}"></div>`;
       } else {
-        segs = `<div style="width:${Math.min(r.pct, 100)}%;background:${SC_COL.orange}"></div>`;
+        segs = `<div style="width:${Math.min(r.pct, 100)}%;background:${SC_COL.ram}"></div>`;
       }
       let wert;
       if (!isNaN(r.tot) && !isNaN(r.free)) {
@@ -367,29 +384,77 @@ class ServerCard extends HTMLElement {
     return `<div>${out}</div>`;
   }
 
-  _historyChart() {
+  _hasHistory() { return this._c.show_history !== false && (this._hasValues() || !!this._c.host.temperature_entity); }
+
+  _historyTitle() {
     const h = this._c.host;
-    const hours = Number(this._c.history_hours) || 24;
-    const ids = [h.cpu_entity, h.ram_percent_entity || h.ram_used_entity].filter(Boolean);
-    const data = this._histData('host', ids, hours);
-    if (!data) return '<div class="lade">Verlauf wird geladen …</div>';
-    const r = this._ram();
-    const series = [];
-    let i = 0;
-    if (h.cpu_entity) series.push({ name: 'CPU', color: SC_COL.blue, data: data[i++], unit: '%' });
-    if (h.ram_percent_entity) series.push({ name: 'RAM', color: SC_COL.orange, data: data[i++], unit: '%' });
-    else if (h.ram_used_entity && r.tot) {
-      const f = this._gb(h.ram_used_entity) / (this._num(h.ram_used_entity) || 1);
-      series.push({ name: 'RAM', color: SC_COL.orange, unit: '%', data: data[i++].map(([x, y]) => [x, y * f / r.tot * 100]) });
-    }
-    return `<div class="chart">${scChart({ series, hours, width: this._width - 28, height: 140, axes: [{ min: 0, max: 100 }], values: false, fmt: (v) => this._fmt(v, 0) })}</div>`;
+    const p = [];
+    if (h.cpu_entity) p.push('CPU');
+    if (h.ram_used_entity || h.ram_free_entity || h.ram_percent_entity) p.push('RAM');
+    if (h.temperature_entity) p.push('Temperatur');
+    return `Verlauf ${p.length > 1 ? `${p.slice(0, -1).join(', ')} & ${p[p.length - 1]}` : p.join('')}`;
   }
 
-  _message() {
+  _lade(hgt) { return `<div class="lade" style="min-height:${hgt}px">Verlauf wird geladen …</div>`; }
+
+  _ramStack() {
+    // RAM je Gast als gestapelte Fläche (GB), Rest = Host
+    const c = this._c, h = c.host, g = c.guests;
+    const r = this._ram();
+    return !!(g.items.length && h.ram_used_entity && r.tot);
+  }
+
+  _historyCharts() {
+    const c = this._c, h = c.host;
+    const hours = Number(c.history_hours) || 24;
+    const w = this._width - 28;
+    const r = this._ram();
+    let out = '';
+    if (this._ramStack()) {
+      const g = c.guests;
+      const gids = g.items.map((x) => `sensor.${x.key}${g.suffixes.ram_percent}`);
+      const ids = [h.cpu_entity, h.ram_used_entity, ...gids].filter(Boolean);
+      const data = this._histData('host', ids, hours);
+      if (!data) return this._lade(290);
+      let i = 0;
+      if (h.cpu_entity) {
+        out += `<div class="ct">CPU</div>${scChart({ key: 'cpu', series: [{ name: 'CPU', color: SC_COL.blue, data: data[i++], unit: '%' }], hours, width: w, height: 100, axes: [{ min: 0, max: 100 }], values: false, legend: false, tip: this._tips?.cpu, fmt: (v) => this._fmt(v, 0) })}`;
+      }
+      const fu = this._gb(h.ram_used_entity) / (this._num(h.ram_used_entity) || 1);
+      const used = data[i++].map(([x, y]) => [x, y * fu]);
+      const guests = g.items.map((x, k) => {
+        const mx = this._guestRam(x).mx;
+        return { name: x.name || x.key, color: this._guestColor(x, k), unit: 'GB', stack: true, data: data[i + k].map(([t, p]) => [t, mx * p / 100]) };
+      });
+      // Rest = belegt − Summe Gäste, über gemeinsame Zeitfenster gerechnet
+      const rest = { name: 'Host/Rest', color: SC_COL.rest, unit: 'GB', stack: true, data: used, minus: guests.length };
+      out += `<div class="ct">RAM je Gast</div>${scChart({ key: 'ram', series: [...guests, rest], hours, width: w, height: 160, axes: [{ min: 0, max: scNice(r.tot), ref: r.tot }], values: false, legend: false, tip: this._tips?.ram, fmt: (v) => this._g1(v) })}`;
+    } else if (this._hasValues()) {
+      const ids = [h.cpu_entity, h.ram_percent_entity || h.ram_used_entity].filter(Boolean);
+      const data = this._histData('host', ids, hours);
+      if (!data) return this._lade(160);
+      const series = [];
+      let i = 0;
+      if (h.cpu_entity) series.push({ name: 'CPU', color: SC_COL.blue, data: data[i++], unit: '%' });
+      if (h.ram_percent_entity) series.push({ name: 'RAM', color: SC_COL.ram, data: data[i++], unit: '%' });
+      else if (h.ram_used_entity && r.tot) {
+        const f = this._gb(h.ram_used_entity) / (this._num(h.ram_used_entity) || 1);
+        series.push({ name: 'RAM', color: SC_COL.ram, unit: '%', data: data[i++].map(([x, y]) => [x, y * f / r.tot * 100]) });
+      }
+      out += `<div class="ct">CPU & RAM</div>${scChart({ key: 'host', series, hours, width: w, height: 140, axes: [{ min: 0, max: 100 }], values: false, tip: this._tips?.host, fmt: (v) => this._fmt(v, 0) })}`;
+    }
+    if (h.temperature_entity) {
+      const td = this._histData('temp', [h.temperature_entity], hours);
+      out += `<div class="ct">Temperatur</div>${td ? scChart({ key: 'temp', series: [{ name: 'Temperatur', color: SC_COL.temp, data: td[0], unit: '°C' }], hours, width: w, height: 100, axes: [{ auto: true }], values: false, legend: false, tip: this._tips?.temp, fmt: (v) => this._g1(v) }) : this._lade(120)}`;
+    }
+    return out;
+  }
+
+  _message(rechts) {
     const s = this._st(this._c.message.entity);
     if (!s) return '';
     const mz = new Date(s.last_changed).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    return `<div class="meld tap" data-act="message">${this._icon('mdi:text-box-outline', null, 14, ';vertical-align:-2px;margin-right:4px')}${mz} · ${scEsc(s.state)}</div>`;
+    return `<div class="meld tap${rechts ? ' rechts' : ''}" data-act="message">${this._icon('mdi:text-box-outline', null, 14, ';vertical-align:-2px;margin-right:4px')}${mz} · ${scEsc(s.state)}</div>`;
   }
 
   _rate(v) {
@@ -397,7 +462,7 @@ class ServerCard extends HTMLElement {
     return `${a >= 100 ? this._fmt(v, 0) : a >= 10 ? this._fmt(v, 1) : this._fmt(v, 2)} ${scEsc(this._c.network.unit)}`;
   }
 
-  _netColor(it, i) { return it.color || [SC_COL.blue, SC_COL.orange, SC_COL.green, SC_COL.grey][i % 4]; }
+  _netColor(it, i) { return it.color || [SC_COL.blue, SC_COL.ram, '#FFCCFF', SC_COL.grey][i % 4]; }
 
   _networkInfo() {
     const n = this._c.network;
@@ -415,6 +480,9 @@ class ServerCard extends HTMLElement {
     const c = this._c, n = c.network;
     const ids = n.items.map((x) => x.entity).filter(Boolean);
     const mini = this._histData('mini', ids, Number(n.mini_hours) || 1, 60);
+    // gemeinsamer Maßstab, damit die Kurven vergleichbar sind
+    let smax = 0;
+    if (mini) n.items.forEach((it) => { if (!it.entity) return; const f = this._rateFactor(it.entity); (mini[ids.indexOf(it.entity)] || []).forEach(([, y]) => { smax = Math.max(smax, y * f); }); });
     let rows = '';
     n.items.forEach((it, i) => {
       if (!it.entity) return;
@@ -423,7 +491,7 @@ class ServerCard extends HTMLElement {
       const col = this._netColor(it, i);
       const d = mini ? (mini[ids.indexOf(it.entity)] || []).map(([x, y]) => [x, y * f]) : [];
       rows += `<div class="nz"><span class="nw">${scEsc(it.name || this._st(it.entity)?.attributes?.friendly_name || it.entity)}</span>
-        <div class="spark">${scSpark(d, col, Number(n.mini_hours) || 1)}</div><span class="r nw">${isNaN(v) ? '–' : this._rate(v)}</span></div>`;
+        <div class="spark">${scSpark(d, col, Number(n.mini_hours) || 1, smax)}</div><span class="r nw">${isNaN(v) ? '–' : this._rate(v)}</span></div>`;
     });
     return `<div class="klein dim">Live · Minikurve ${Number(n.mini_hours) || 1} h</div>${rows}${this._networkChart(Number(c.history_hours) || 24, this._width - 28, 'net')}`;
   }
@@ -433,14 +501,14 @@ class ServerCard extends HTMLElement {
     const items = n.items.filter((x) => x.entity);
     const ids = items.map((x) => x.entity);
     const data = this._histData(key, ids, hours);
-    if (!data) return '<div class="lade">Verlauf wird geladen …</div>';
+    if (!data) return this._lade(180);
     const dual = n.dual_axis && items.length === 2;
     const series = items.map((it, i) => {
       const f = this._rateFactor(it.entity);
       return { name: it.name || it.entity, color: this._netColor(it, i), axis: dual ? i : 0, unit: n.unit, data: data[i].map(([x, y]) => [x, y * f]) };
     });
     const link = `<div class="link tap" data-act="hist:${scEsc(ids.join(','))}">Verlauf in Home Assistant öffnen ›</div>`;
-    return `<div class="chart">${scChart({ series, hours, width, height: 150, axes: dual ? [{ min: 0 }, { min: 0 }] : [{ min: 0 }], values: key !== 'net', fmt: (v) => this._g1(v) })}${key === 'net' ? link : ''}</div>`;
+    return `<div class="chart">${scChart({ key, series, hours, width, height: 150, axes: dual ? [{ min: 0 }, { min: 0 }] : [{ min: 0 }], values: false, tip: this._tips?.[key], fmt: (v) => this._g1(v) })}${key === 'net' ? link : ''}</div>`;
   }
 
   _section(sec, title, info, body) {
@@ -473,7 +541,9 @@ class ServerCard extends HTMLElement {
       const zone = ueber > 0 ? `<div class="ueber" style="left:${w(tot)}%"></div>` : '';
       top = `<div class="klein dim">Maximalbelegung der laufenden Gäste</div>
         <div class="maxbar">${segs}${zone}<div class="linie" style="left:${w(tot)}%"></div></div>
-        <div class="klein" style="opacity:.8;margin:4px 0 8px">Summe max ${this._fmt(summe)} GB · RAM ${this._g1(tot)} GB · ${ueber > 0 ? `<span style="color:${SC_COL.red}">überbucht um ${this._fmt(ueber)} GB</span>` : `Puffer ${this._fmt(-ueber)} GB`}</div>`;
+        ${c.message.entity && c.message.position === 'guests'
+    ? `<div class="sumz"><span class="klein nw" style="opacity:.8">Max ${this._fmt(summe)} / ${this._g1(tot)} GB · ${ueber > 0 ? `<span style="color:${SC_COL.red}">überbucht ${this._fmt(ueber)} GB</span>` : `Puffer ${this._fmt(-ueber)} GB`}</span>${this._message(true)}</div>`
+    : `<div class="klein" style="opacity:.8;margin:4px 0 8px">Summe max ${this._fmt(summe)} GB · RAM ${this._g1(tot)} GB · ${ueber > 0 ? `<span style="color:${SC_COL.red}">überbucht um ${this._fmt(ueber)} GB</span>` : `Puffer ${this._fmt(-ueber)} GB`}</div>`}`;
     }
     const head = '<div class="gz kopfz"><span></span><span></span><span class="c">CPU</span><span class="c">RAM</span><span class="r">GB</span><span class="r">seit</span></div>';
     const bar = (wd, col) => `<div class="mb"><div style="width:${Math.min(Math.max(wd, 0), 100)}%;background:${col}"></div></div>`;
@@ -550,6 +620,8 @@ class ServerCard extends HTMLElement {
   _bind() {
     this._bound = true;
     const root = this.shadowRoot;
+    this._tips = {};
+    scBindCharts(root, this._tips, () => { this._html = ''; this._render(); });
     let timer = null, held = false;
     root.addEventListener('pointerdown', (e) => {
       const el = e.target.closest('[data-hold]');
@@ -743,14 +815,15 @@ class ServerCard extends HTMLElement {
       render: (dlg) => {
         const data = this._histData(`dlg:${ids.join()}`, ids, hours);
         const w = Math.max(dlg.width() - 8, 240);
+        const tips = dlg.tips;
         const ranges = [6, 24, 72, 168].map((h) => `<button class="rz${h === hours ? ' aktiv' : ''}" data-act="h:${h}">${h < 48 ? `${h} h` : `${h / 24} T`}</button>`).join('');
         const chart = data
-          ? scChart({ series: defs.map((d, i) => ({ ...d, axis: dual ? i : 0, data: data[i] })), hours, width: w, height: 180, axes: dual ? [{}, {}] : [{}], fmt: (x) => this._g1(x) })
-          : '<div class="lade">Wird geladen …</div>';
+          ? scChart({ key: 'dlg', series: defs.map((d, i) => ({ ...d, axis: dual ? i : 0, data: data[i] })), hours, width: w, height: 200, axes: dual ? [{ auto: true }, { auto: true }] : [{ auto: true }], tip: tips.dlg, fmt: (x) => this._g1(x) })
+          : this._lade(220);
         return `<div class="ranges">${ranges}</div>${chart}<div class="link tap" data-act="hist">Verlauf in Home Assistant öffnen ›</div>`;
       },
       act: (a, dlg) => {
-        if (a.startsWith('h:')) { hours = +a.slice(2); dlg.update(); }
+        if (a.startsWith('h:')) { hours = +a.slice(2); delete dlg.tips.dlg; dlg.update(); }
         else if (a === 'hist') this._openHistory(ids.join(','), hours);
       },
     });
@@ -780,28 +853,58 @@ function scBucket(data, start, end, n) {
   return out;
 }
 
-function scSpark(data, color, hours) {
+function scSpark(data, color, hours, max) {
   const w = 100, h = 18;
   const end = Date.now(), start = end - hours * 3600000;
   const pts = scBucket(data || [], start, end, 40).filter((p) => p[1] !== null);
   if (pts.length < 2) return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"></svg>`;
-  const max = Math.max(...pts.map((p) => p[1]), 0.0001);
-  const xy = pts.map(([x, y]) => `${((x - start) / (end - start) * w).toFixed(1)},${(h - 1 - y / max * (h - 2)).toFixed(1)}`);
+  const mx = Math.max(max || 0, ...pts.map((p) => p[1]), 0.0001);
+  const xy = pts.map(([x, y]) => `${((x - start) / (end - start) * w).toFixed(1)},${(h - 1 - y / mx * (h - 2)).toFixed(1)}`);
   return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="${xy.join(' ')}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
-function scChart({ series, hours, width, height, axes, fmt, values = true }) {
+// Diagramm als SVG; Reihen mit stack: true werden als gestapelte Flächen gezeichnet.
+// Eine Reihe mit minus: n zeigt den Rest (eigener Wert − Summe der n Reihen davor).
+function scChart({ key = 'c', series, hours, width, height, axes, fmt, values = true, legend = true, tip = null }) {
   const W = Math.max(Math.round(width), 200), H = height;
   const dual = axes.length > 1;
   const pl = 30, pr = dual ? 34 : 12, pt = 6, pb = 20;
   const end = Date.now(), start = end - hours * 3600000;
-  const n = Math.min(Math.round((W - pl - pr) / 2), 240);
-  const bs = series.map((s) => scBucket(s.data || [], start, end, n));
+  const n = Math.max(Math.min(Math.round((W - pl - pr) / 3), 160), 20);
+  const step = (end - start) / n;
+  const times = Array.from({ length: n }, (_, b) => start + (b + 0.5) * step);
+  const vals = series.map((s) => scBucket(s.data || [], start, end, n).map((p) => p[1]));
+  series.forEach((s, si) => {
+    if (!s.minus) return;
+    vals[si] = vals[si].map((v, b) => {
+      if (v === null) return null;
+      let sum = 0;
+      for (let k = si - s.minus; k < si; k++) sum += vals[k][b] || 0;
+      return Math.max(v - sum, 0);
+    });
+  });
+  // Stapel: untere und obere Kante je Reihe
+  const lower = [], upper = [];
+  const cum = new Array(n).fill(0);
+  series.forEach((s, si) => {
+    if (!s.stack) return;
+    lower[si] = cum.slice();
+    for (let b = 0; b < n; b++) cum[b] += vals[si][b] || 0;
+    upper[si] = cum.slice();
+  });
   const ax = axes.map((a, ai) => {
-    const vals = bs.flatMap((b, si) => ((series[si].axis || 0) === ai ? b.map((p) => p[1]).filter((v) => v !== null) : []));
-    const lo = a.min ?? Math.min(0, ...vals);
-    const hi = a.max ?? scNice(Math.max(...vals, lo + 1) * 1.05);
-    return { lo, hi };
+    const vs = [];
+    series.forEach((s, si) => { if ((s.axis || 0) === ai) (s.stack ? upper[si] : vals[si]).forEach((v) => { if (v !== null && !isNaN(v)) vs.push(v); }); });
+    if (a.auto && vs.length) {
+      const mn = Math.min(...vs), mxv = Math.max(...vs);
+      const pad = Math.max((mxv - mn) * 0.2, 1);
+      const st = scNice((mxv - mn + 2 * pad) / 4);
+      const lo = Math.floor((mn - pad) / st) * st;
+      return { lo, hi: lo + st * 4 };
+    }
+    const lo = a.min ?? Math.min(0, ...vs);
+    const hi = a.max ?? scNice(Math.max(...vs, lo + 1) * 1.05);
+    return { lo, hi, ref: a.ref };
   });
   const X = (t) => pl + (t - start) / (end - start) * (W - pl - pr);
   const Y = (v, ai) => pt + (1 - (v - ax[ai].lo) / ((ax[ai].hi - ax[ai].lo) || 1)) * (H - pt - pb);
@@ -809,9 +912,8 @@ function scChart({ series, hours, width, height, axes, fmt, values = true }) {
   for (let k = 0; k <= 4; k++) {
     const y = pt + k / 4 * (H - pt - pb);
     g += `<line x1="${pl}" x2="${W - pr}" y1="${y}" y2="${y}" class="gl"/>`;
-    const v0 = ax[0].hi - k / 4 * (ax[0].hi - ax[0].lo);
-    g += `<text x="${pl - 4}" y="${y + 3}" text-anchor="end">${fmt(v0)}</text>`;
-    if (dual) { const v1 = ax[1].hi - k / 4 * (ax[1].hi - ax[1].lo); g += `<text x="${W - pr + 4}" y="${y + 3}">${fmt(v1)}</text>`; }
+    g += `<text x="${pl - 4}" y="${y + 3}" text-anchor="end">${fmt(ax[0].hi - k / 4 * (ax[0].hi - ax[0].lo))}</text>`;
+    if (dual) g += `<text x="${W - pr + 4}" y="${y + 3}">${fmt(ax[1].hi - k / 4 * (ax[1].hi - ax[1].lo))}</text>`;
   }
   const steps = [1, 2, 3, 4, 6, 12, 24, 48, 72, 168];
   const stepH = steps.find((s) => hours / s <= Math.max(3, Math.floor((W - pl - pr) / 60))) || 168;
@@ -824,21 +926,92 @@ function scChart({ series, hours, width, height, axes, fmt, values = true }) {
     const lab = stepH >= 24 ? d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) : `${String(d.getHours()).padStart(2, '0')}:00`;
     g += `<line x1="${X(t)}" x2="${X(t)}" y1="${H - pb}" y2="${H - pb + 3}" class="gl"/><text x="${X(t)}" y="${H - 4}" text-anchor="middle">${lab}</text>`;
   }
-  const lines = series.map((s, si) => {
+  let areas = '', lines = '';
+  series.forEach((s, si) => {
     const ai = s.axis || 0;
+    if (s.stack) {
+      const top = upper[si].map((v, b) => `${X(times[b]).toFixed(1)},${Y(v, ai).toFixed(1)}`);
+      const bot = lower[si].map((v, b) => `${X(times[b]).toFixed(1)},${Y(v, ai).toFixed(1)}`).reverse();
+      areas += `<polygon points="${top.join(' ')} ${bot.join(' ')}" fill="${s.color}" fill-opacity=".9"/>`;
+      return;
+    }
     let d = '', pen = false;
-    bs[si].forEach(([x, y]) => {
+    vals[si].forEach((y, b) => {
       if (y === null) { pen = false; return; }
-      d += `${pen ? 'L' : 'M'}${X(x).toFixed(1)},${Y(y, ai).toFixed(1)}`;
+      d += `${pen ? 'L' : 'M'}${X(times[b]).toFixed(1)},${Y(y, ai).toFixed(1)}`;
       pen = true;
     });
-    return `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
-  }).join('');
-  const legend = series.map((s) => {
-    const last = (s.data || []).length ? s.data[s.data.length - 1][1] : null;
-    return `<span class="lg"><i style="background:${s.color}"></i>${scEsc(s.name)}${values && last !== null ? `: <b>${fmt(last)}${s.unit ? ` ${scEsc(s.unit)}` : ''}</b>` : ''}</span>`;
-  }).join('');
-  return `<svg class="ch" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}${lines}</svg><div class="legende">${legend}</div>`;
+    lines += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round"/>`;
+  });
+  if (ax[0].ref) g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(ax[0].ref, 0)}" y2="${Y(ax[0].ref, 0)}" class="ref"/>`;
+  // Werte an der angetippten Stelle
+  let tipHtml = '', tipLine = '';
+  if (tip !== null && tip !== undefined && tip >= 0 && tip < n) {
+    const x = X(times[tip]);
+    tipLine = `<line x1="${x}" x2="${x}" y1="${pt}" y2="${H - pb}" class="tl"/>`;
+    const d = new Date(times[tip]);
+    const zeit = hours > 24 ? d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    let rows = series.map((s, si) => ({ s, v: vals[si][tip] })).filter((r) => r.v !== null && !isNaN(r.v) && (!r.s.stack || r.v >= 0.05));
+    if (series.some((s) => s.stack)) rows.sort((a, b) => b.v - a.v);
+    let sum = '';
+    if (series.some((s) => s.stack)) sum = `<div class="tz"><span>Summe</span><b>${fmt(cum[tip])}${series[0].unit ? ` ${scEsc(series[0].unit)}` : ''}</b></div>`;
+    rows = rows.map((r) => `<div class="tz"><span><i style="background:${r.s.color}"></i>${scEsc(r.s.name)}</span><b>${fmt(r.v)}${r.s.unit ? ` ${scEsc(r.s.unit)}` : ''}</b></div>`).join('');
+    const pos = x > W / 2 ? `right:${W - x + 8}px` : `left:${x + 8}px`;
+    tipHtml = `<div class="tip" style="${pos}"><div class="tt">${zeit}</div>${rows}${sum}</div>`;
+  }
+  const leg = legend ? `<div class="legende">${series.map((s, si) => {
+    const last = vals[si].filter((v) => v !== null).pop();
+    return `<span class="lg"><i style="background:${s.color}"></i>${scEsc(s.name)}${values && last !== undefined ? `: <b>${fmt(last)}${s.unit ? ` ${scEsc(s.unit)}` : ''}</b>` : ''}</span>`;
+  }).join('')}</div>` : '';
+  return `<div class="chwrap" data-ch="${scEsc(key)}" data-pl="${pl}" data-pr="${pr}" data-w="${W}" data-n="${n}"><svg class="ch" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}${areas}${lines}${tipLine}</svg>${tipHtml}</div>${leg}`;
+}
+
+// Tippen/Ziehen im Diagramm zeigt die Werte an dieser Stelle; Tipp außerhalb blendet sie aus
+function scBindCharts(root, tips, rerender) {
+  let drag = false;
+  const set = (e) => {
+    const wrap = e.target.closest?.('.chwrap');
+    if (!wrap) return false;
+    const svg = wrap.querySelector('svg');
+    const r = svg.getBoundingClientRect();
+    const pl = +wrap.dataset.pl, pr = +wrap.dataset.pr, w = +wrap.dataset.w, n = +wrap.dataset.n;
+    const x = (e.clientX - r.left) * (w / (r.width || w));
+    const idx = Math.max(0, Math.min(n - 1, Math.floor((x - pl) / (w - pl - pr) * n)));
+    if (tips[wrap.dataset.ch] !== idx) {
+      Object.keys(tips).forEach((k) => { if (k !== wrap.dataset.ch) delete tips[k]; });
+      tips[wrap.dataset.ch] = idx;
+      rerender();
+    }
+    return true;
+  };
+  root.addEventListener('pointerdown', (e) => {
+    if (set(e)) { drag = true; return; }
+    if (Object.keys(tips).length) { Object.keys(tips).forEach((k) => delete tips[k]); rerender(); }
+  });
+  root.addEventListener('pointermove', (e) => { if (drag || e.pointerType === 'mouse') set(e); });
+  const up = () => { drag = false; };
+  root.addEventListener('pointerup', up);
+  root.addEventListener('pointercancel', up);
+}
+
+// HTML in einen Knoten übernehmen, ohne unveränderte Elemente neu anzulegen (verhindert Springen)
+function scPatch(el, html) {
+  const t = document.createElement('template');
+  t.innerHTML = html;
+  scMorph(el, t.content);
+}
+function scMorph(a, b) {
+  const an = [...a.childNodes], bn = [...b.childNodes];
+  bn.forEach((y, i) => {
+    const x = an[i];
+    if (!x) { a.appendChild(y); return; }
+    if (x.nodeType !== y.nodeType || x.nodeName !== y.nodeName) { a.replaceChild(y, x); return; }
+    if (x.nodeType !== 1) { if (x.nodeValue !== y.nodeValue) x.nodeValue = y.nodeValue; return; }
+    for (const at of [...x.attributes]) if (!y.hasAttribute(at.name)) x.removeAttribute(at.name);
+    for (const at of [...y.attributes]) if (x.getAttribute(at.name) !== at.value) x.setAttribute(at.name, at.value);
+    scMorph(x, y);
+  });
+  for (let i = an.length - 1; i >= bn.length; i--) an[i].remove();
 }
 
 // ---------- Pop-up ----------
@@ -858,6 +1031,8 @@ class ServerCardDialog extends HTMLElement {
       const el = e.target.closest('[data-act]');
       if (el) this.spec.act(el.dataset.act, this);
     });
+    this.tips = {};
+    scBindCharts(this.shadowRoot, this.tips, () => { this._html = ''; this.update(); });
     this._html = '';
     this.update();
   }
@@ -867,7 +1042,7 @@ class ServerCardDialog extends HTMLElement {
   update() {
     if (!this._ready) return;
     const html = this.spec.render(this);
-    if (html !== this._html) { this._html = html; this.shadowRoot.querySelector('.inhalt').innerHTML = html; }
+    if (html !== this._html) { this._html = html; scPatch(this.shadowRoot.querySelector('.inhalt'), html); }
   }
 
   close() {
@@ -915,6 +1090,18 @@ const SC_CSS = `
   svg.ch text { font-size:10px; fill:var(--secondary-text-color); }
   svg.ch .gl { stroke:var(--divider-color); stroke-dasharray:3 3; }
   .legende { display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:center; font-size:11px; margin-top:4px; }
+  .ct { font-size:11px; opacity:.7; margin:8px 0 2px; }
+  .chwrap { position:relative; touch-action:pan-y; cursor:crosshair; }
+  svg.ch .ref { stroke:var(--primary-text-color); stroke-width:1.5; stroke-dasharray:6 3; opacity:.7; }
+  svg.ch .tl { stroke:var(--primary-text-color); stroke-width:1; opacity:.8; }
+  .tip { position:absolute; top:2px; z-index:2; background:var(--ha-card-background, var(--card-background-color, #1c1c1c)); border:1px solid var(--divider-color);
+    border-radius:8px; padding:4px 8px; font-size:11px; pointer-events:none; box-shadow:0 2px 8px rgba(0,0,0,.35); min-width:110px; }
+  .tt { opacity:.7; margin-bottom:2px; }
+  .tz { display:flex; justify-content:space-between; gap:10px; white-space:nowrap; }
+  .tz i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; }
+  .sumz { display:flex; align-items:center; gap:8px; margin:4px 0 8px; }
+  .sumz > .klein { flex:none; margin:0; }
+  .meld.rechts { margin:0; flex:1; min-width:0; text-align:right; }
   .lg i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:4px; vertical-align:-1px; }
 `;
 
@@ -973,6 +1160,7 @@ const SC_SCHEMA = [
   { type: 'expandable', name: 'message', title: 'Meldungszeile', icon: 'mdi:text-box-outline', schema: [
     { name: 'entity', selector: scE() },
     { name: 'hours', selector: scNum(1, 2160, 1, 'h') },
+    { name: 'position', selector: { select: { mode: 'dropdown', options: [{ value: 'values', label: 'Unter CPU/RAM' }, { value: 'guests', label: 'Im Bereich Gäste (rechts neben der Summe)' }] } } },
   ] },
   { type: 'expandable', name: 'controls', title: 'Lüfter und Energie', icon: 'mdi:fan', schema: [
     { name: 'fan_entity', selector: { entity: { domain: ['select', 'input_select'] } } },
@@ -1023,7 +1211,7 @@ const SC_LABELS = {
   temperature_entity: 'Temperatur', update_entity: 'Update-Entität', backup_entity: 'Letztes Backup (Zeitstempel)', backup_problem_entity: 'Backup-Problem (Binärsensor)',
   cpu_entity: 'CPU-Auslastung (%)', ram_used_entity: 'RAM belegt', ram_free_entity: 'RAM frei (falls kein „belegt“)',
   ram_total_entity: 'RAM gesamt', ram_total: 'RAM gesamt (fester Wert)', ram_percent_entity: 'RAM-Auslastung (%) für den Verlauf',
-  entity: 'Entität', hours: 'Zeitraum Pop-up',
+  entity: 'Entität', hours: 'Zeitraum Pop-up', position: 'Position',
   fan_entity: 'Lüftermodus (Auswahl)', restart_entity: 'Neustart', shutdown_entity: 'Ausschalten',
   reserve: 'Reserve für den Host', footer: 'Fußzeile (z. B. Abschaltreihenfolge)', running_state: 'Zustand „läuft“',
   status: 'Status', cpu: 'CPU', ram_percent: 'RAM %', ram_max: 'RAM max.', uptime: 'Laufzeit', start: 'Starten', stop: 'Stoppen', shutdown: 'Herunterfahren', restart: 'Neustart',
