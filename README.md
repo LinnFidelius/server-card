@@ -118,6 +118,7 @@ storage:
 | `name`, `icon` | je Typ | Titel und Symbol |
 | `url` | – | Weboberfläche für langes Drücken auf die Kopfzeile |
 | `history_hours` | `24` | Zeitraum der Verläufe in Stunden |
+| `show_history` | `true` | CPU/RAM-Verlauf per Tipp aufklappbar; `false` blendet ihn ganz aus |
 | `state_storage` | `browser` | `browser` oder `helper` (Auf-/Zu-Zustand in den Helfern unter `helpers`) |
 | `host.*` | – | `status_entity`, `online_state`, `uptime_entity` (Zeitstempel oder Dauer), `temperature_entity`, `update_entity`, `backup_entity`, `backup_problem_entity`, `cpu_entity`, `ram_used_entity`, `ram_free_entity`, `ram_total_entity`, `ram_total` (fester Wert in GB), `ram_percent_entity` |
 | `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168) |

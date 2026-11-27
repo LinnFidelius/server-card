@@ -2,7 +2,7 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox) und NAS
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.0.0';
+const SC_VERSION = '1.0.1';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
@@ -15,6 +15,7 @@ const SC_DEFAULTS = {
   icon: '',
   url: '',
   history_hours: 24,
+  show_history: true,
   state_storage: 'browser',
   host: {
     status_entity: '', online_state: '', uptime_entity: '', temperature_entity: '', update_entity: '',
@@ -239,7 +240,7 @@ class ServerCard extends HTMLElement {
     const c = this._c;
     let body = this._header();
     body += this._values();
-    if (this._hasValues() && this._isOpen('history')) body += this._historyChart();
+    if (this._hasValues() && c.show_history !== false && this._isOpen('history')) body += this._historyChart();
     if (c.message.entity) body += this._message();
     if (c.network.items.length) body += this._network();
     if (c.guests.items.length) body += this._section('guests', 'Gäste', this._guestsInfo(), () => this._guests());
@@ -335,8 +336,9 @@ class ServerCard extends HTMLElement {
   _values() {
     if (!this._hasValues()) return '';
     const c = this._c, h = c.host, t = c.thresholds;
+    const hist = c.show_history !== false;
     const open = this._isOpen('history');
-    const pfeil = this._icon(`mdi:chevron-${open ? 'up' : 'down'}`, null, 16, ';opacity:.6');
+    const pfeil = hist ? this._icon(`mdi:chevron-${open ? 'up' : 'down'}`, null, 16, ';opacity:.6') : '<span></span>';
     const zeile = (label, balken, wert, rechts) => `<div class="wz"><span class="dim">${label}</span><div class="bar">${balken}</div><span class="r nw">${wert}</span>${rechts}</div>`;
     let out = '';
     if (h.cpu_entity) {
@@ -365,7 +367,7 @@ class ServerCard extends HTMLElement {
       } else wert = `${Math.round(r.pct)} %`;
       out += zeile('RAM', segs, wert, h.cpu_entity ? '<span></span>' : pfeil);
     }
-    return `<div class="tap" data-act="toggle:history">${out}</div>`;
+    return hist ? `<div class="tap" data-act="toggle:history">${out}</div>` : `<div>${out}</div>`;
   }
 
   _historyChart() {
@@ -383,7 +385,7 @@ class ServerCard extends HTMLElement {
       const f = this._gb(h.ram_used_entity) / (this._num(h.ram_used_entity) || 1);
       series.push({ name: 'RAM', color: SC_COL.orange, unit: '%', data: data[i++].map(([x, y]) => [x, y * f / r.tot * 100]) });
     }
-    return `<div class="chart">${scChart({ series, hours, width: this._width - 28, height: 140, axes: [{ min: 0, max: 100 }], fmt: (v) => this._fmt(v, 0) })}</div>`;
+    return `<div class="chart">${scChart({ series, hours, width: this._width - 28, height: 140, axes: [{ min: 0, max: 100 }], values: false, fmt: (v) => this._fmt(v, 0) })}</div>`;
   }
 
   _message() {
@@ -431,7 +433,7 @@ class ServerCard extends HTMLElement {
       return { name: it.name || it.entity, color: it.color || [SC_COL.blue, SC_COL.orange, SC_COL.green, SC_COL.grey][i % 4], axis: dual ? i : 0, unit: n.unit, data: data[i].map(([x, y]) => [x, y * f]) };
     });
     const link = `<div class="link tap" data-act="hist:${scEsc(ids.join(','))}">Verlauf in Home Assistant öffnen ›</div>`;
-    return `<div class="chart">${scChart({ series, hours, width, height: 150, axes: dual ? [{ min: 0 }, { min: 0 }] : [{ min: 0 }], fmt: (v) => this._g1(v) })}${key === 'net' ? link : ''}</div>`;
+    return `<div class="chart">${scChart({ series, hours, width, height: 150, axes: dual ? [{ min: 0 }, { min: 0 }] : [{ min: 0 }], values: key !== 'net', fmt: (v) => this._g1(v) })}${key === 'net' ? link : ''}</div>`;
   }
 
   _section(sec, title, info, body) {
@@ -781,7 +783,7 @@ function scSpark(data, color, hours) {
   return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"><polyline points="${xy.join(' ')}" fill="none" stroke="${color}" stroke-width="1.5" vector-effect="non-scaling-stroke"/></svg>`;
 }
 
-function scChart({ series, hours, width, height, axes, fmt }) {
+function scChart({ series, hours, width, height, axes, fmt, values = true }) {
   const W = Math.max(Math.round(width), 200), H = height;
   const dual = axes.length > 1;
   const pl = 30, pr = dual ? 34 : 8, pt = 6, pb = 18;
@@ -828,7 +830,7 @@ function scChart({ series, hours, width, height, axes, fmt }) {
   }).join('');
   const legend = series.map((s) => {
     const last = (s.data || []).length ? s.data[s.data.length - 1][1] : null;
-    return `<span class="lg"><i style="background:${s.color}"></i>${scEsc(s.name)}${last !== null ? `: <b>${fmt(last)}${s.unit ? ` ${scEsc(s.unit)}` : ''}</b>` : ''}</span>`;
+    return `<span class="lg"><i style="background:${s.color}"></i>${scEsc(s.name)}${values && last !== null ? `: <b>${fmt(last)}${s.unit ? ` ${scEsc(s.unit)}` : ''}</b>` : ''}</span>`;
   }).join('');
   return `<svg class="ch" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}${lines}</svg><div class="legende">${legend}</div>`;
 }
@@ -942,6 +944,7 @@ const SC_SCHEMA = [
   { name: 'url', selector: { text: {} } },
   { type: 'grid', name: '', schema: [
     { name: 'history_hours', selector: scNum(1, 720, 1, 'h') },
+    { name: 'show_history', selector: { boolean: {} } },
     { name: 'state_storage', selector: { select: { mode: 'dropdown', options: [{ value: 'browser', label: 'Nur in diesem Browser' }, { value: 'helper', label: 'In Helfern (geräteübergreifend)' }] } } },
   ] },
   { type: 'expandable', name: 'host', title: 'Kopfzeile', icon: 'mdi:server', schema: [
@@ -1009,7 +1012,7 @@ const SC_SCHEMA = [
 
 const SC_LABELS = {
   kind: 'Typ', name: 'Titel', icon: 'Symbol', url: 'Weboberfläche (langes Drücken auf die Kopfzeile)',
-  history_hours: 'Zeitraum Verlauf', state_storage: 'Auf-/Zu-Zustand speichern',
+  history_hours: 'Zeitraum Verlauf', show_history: 'CPU/RAM-Verlauf aufklappbar', state_storage: 'Auf-/Zu-Zustand speichern',
   status_entity: 'Status', online_state: 'Zustand für „online“ (leer = automatisch)', uptime_entity: 'Laufzeit oder letzter Start',
   temperature_entity: 'Temperatur', update_entity: 'Update-Entität', backup_entity: 'Letztes Backup (Zeitstempel)', backup_problem_entity: 'Backup-Problem (Binärsensor)',
   cpu_entity: 'CPU-Auslastung (%)', ram_used_entity: 'RAM belegt', ram_free_entity: 'RAM frei (falls kein „belegt“)',
