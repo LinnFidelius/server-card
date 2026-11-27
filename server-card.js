@@ -2,7 +2,7 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox) und NAS
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.2.0';
+const SC_VERSION = '1.2.1';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
@@ -428,7 +428,7 @@ class ServerCard extends HTMLElement {
       });
       // Rest = belegt − Summe Gäste, über gemeinsame Zeitfenster gerechnet
       const rest = { name: 'Host/Rest', color: SC_COL.rest, unit: 'GB', stack: true, data: used, minus: guests.length };
-      out += `<div class="ct">RAM je Gast</div>${scChart({ key: 'ram', series: [...guests, rest], hours, width: w, height: 160, axes: [{ min: 0, max: scNice(r.tot), ref: r.tot }], values: false, legend: false, tip: this._tips?.ram, fmt: (v) => this._g1(v) })}`;
+      out += `<div class="ct">RAM je Gast</div>${scChart({ key: 'ram', series: [...guests, rest], hours, width: w, height: 160, axes: [{ min: 0, max: Math.ceil(r.tot / 4) * 4, ref: r.tot }], values: false, legend: false, tip: this._tips?.ram, fmt: (v) => this._g1(v) })}`;
     } else if (this._hasValues()) {
       const ids = [h.cpu_entity, h.ram_percent_entity || h.ram_used_entity].filter(Boolean);
       const data = this._histData('host', ids, hours);
