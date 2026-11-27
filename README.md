@@ -121,7 +121,7 @@ storage:
 | `history_hours` | `24` | Zeitraum der Verläufe in Stunden |
 | `show_history` | `true` | Abschnitt „Verlauf“ für CPU/RAM; `false` blendet ihn ganz aus |
 | `state_storage` | `browser` | `browser` oder `helper` (Auf-/Zu-Zustand in den Helfern unter `helpers`) |
-| `host.*` | – | `status_entity`, `online_state`, `uptime_entity` (Zeitstempel oder Dauer), `temperature_entity`, `update_entity`, `backup_entity`, `backup_problem_entity`, `cpu_entity`, `ram_used_entity`, `ram_free_entity`, `ram_total_entity`, `ram_total` (fester Wert in GB), `ram_percent_entity` |
+| `host.*` | – | `status_entity`, `online_state`, `uptime_entity` (Zeitstempel oder Dauer), `temperature_entity`, `update_entity`, `backup_entity`, `backup_problem_entity`, `cpu_entity`, `ram_used_entity`, `ram_free_entity`, `ram_total_entity`, `ram_total` (fester Wert in GB), `ram_percent_entity`, `ram_chart_max` (Obergrenze der RAM-Achse im Verlauf in GB, 0 = automatisch auf die nächste durch 4 teilbare Zahl) |
 | `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168), `position` (`values` unter CPU/RAM oder `guests` rechts neben der Summe im Bereich Gäste) |
 | `controls` | – | `fan_entity`, `restart_entity`, `shutdown_entity` |
 | `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `symbol` (Kürzel in der Kurzinfo, bei zwei Linien automatisch ↓ und ↑), `color` |

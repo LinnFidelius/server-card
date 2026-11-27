@@ -20,7 +20,7 @@ const SC_DEFAULTS = {
   host: {
     status_entity: '', online_state: '', uptime_entity: '', temperature_entity: '', update_entity: '',
     backup_entity: '', backup_problem_entity: '',
-    cpu_entity: '', ram_used_entity: '', ram_free_entity: '', ram_total_entity: '', ram_percent_entity: '', ram_total: 0,
+    cpu_entity: '', ram_used_entity: '', ram_free_entity: '', ram_total_entity: '', ram_percent_entity: '', ram_total: 0, ram_chart_max: 0,
   },
   message: { entity: '', hours: 168, position: 'values' },
   controls: { fan_entity: '', restart_entity: '', shutdown_entity: '' },
@@ -428,7 +428,7 @@ class ServerCard extends HTMLElement {
       });
       // Rest = belegt − Summe Gäste, über gemeinsame Zeitfenster gerechnet
       const rest = { name: 'Host/Rest', color: SC_COL.rest, unit: 'GB', stack: true, data: used, minus: guests.length };
-      out += `<div class="ct">RAM je Gast</div>${scChart({ key: 'ram', series: [...guests, rest], hours, width: w, height: 160, axes: [{ min: 0, max: Math.ceil(r.tot / 4) * 4, ref: r.tot }], values: false, legend: false, tip: this._tips?.ram, fmt: (v) => this._g1(v) })}`;
+      out += `<div class="ct">RAM je Gast</div>${scChart({ key: 'ram', series: [...guests, rest], hours, width: w, height: 160, axes: [{ min: 0, max: Number(h.ram_chart_max) || Math.ceil(r.tot / 4) * 4, ref: r.tot }], values: false, legend: false, tip: this._tips?.ram, fmt: (v) => this._g1(v) })}`;
     } else if (this._hasValues()) {
       const ids = [h.cpu_entity, h.ram_percent_entity || h.ram_used_entity].filter(Boolean);
       const data = this._histData('host', ids, hours);
@@ -1156,6 +1156,7 @@ const SC_SCHEMA = [
     { name: 'ram_total_entity', selector: scE('sensor') },
     { name: 'ram_total', selector: scNum(0, 4096, 0.5, 'GB') },
     { name: 'ram_percent_entity', selector: scE('sensor') },
+    { name: 'ram_chart_max', selector: scNum(0, 4096, 1, 'GB') },
   ] },
   { type: 'expandable', name: 'message', title: 'Meldungszeile', icon: 'mdi:text-box-outline', schema: [
     { name: 'entity', selector: scE() },
@@ -1210,7 +1211,7 @@ const SC_LABELS = {
   status_entity: 'Status', online_state: 'Zustand für „online“ (leer = automatisch)', uptime_entity: 'Laufzeit oder letzter Start',
   temperature_entity: 'Temperatur', update_entity: 'Update-Entität', backup_entity: 'Letztes Backup (Zeitstempel)', backup_problem_entity: 'Backup-Problem (Binärsensor)',
   cpu_entity: 'CPU-Auslastung (%)', ram_used_entity: 'RAM belegt', ram_free_entity: 'RAM frei (falls kein „belegt“)',
-  ram_total_entity: 'RAM gesamt', ram_total: 'RAM gesamt (fester Wert)', ram_percent_entity: 'RAM-Auslastung (%) für den Verlauf',
+  ram_total_entity: 'RAM gesamt', ram_total: 'RAM gesamt (fester Wert)', ram_percent_entity: 'RAM-Auslastung (%) für den Verlauf', ram_chart_max: 'RAM-Verlauf: Achse bis (0 = automatisch)',
   entity: 'Entität', hours: 'Zeitraum Pop-up', position: 'Position',
   fan_entity: 'Lüftermodus (Auswahl)', restart_entity: 'Neustart', shutdown_entity: 'Ausschalten',
   reserve: 'Reserve für den Host', footer: 'Fußzeile (z. B. Abschaltreihenfolge)', running_state: 'Zustand „läuft“',
