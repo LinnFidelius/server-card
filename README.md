@@ -1,3 +1,10 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo/banner-dark.svg">
+    <img src="assets/logo/banner.svg" alt="Server Card" width="520">
+  </picture>
+</p>
+
 # Server Card
 
 Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox) mit seinen Gästen oder ein NAS mit Laufwerken und Volumes. Die wichtigsten Werte stehen in wenigen Zeilen, Details lassen sich bereichsweise aufklappen.

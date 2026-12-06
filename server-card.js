@@ -2,7 +2,7 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox) und NAS
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.2.1';
+const SC_VERSION = '1.2.2';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
