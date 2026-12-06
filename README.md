@@ -140,6 +140,13 @@ storage:
 
 Größen werden anhand der Einheit der Entität in GB umgerechnet (MB, GiB, TB …) und wie in Home Assistant angezeigt.
 
+## Weitere Karten dieser Reihe
+
+- [Shutter Plan](https://github.com/LinnFidelius/shutter-plan): Rollläden nach Sonne und Zeitfenster
+- [Energiefluss Card](https://github.com/LinnFidelius/energiefluss-card): Energiefluss im SMA-Stil
+- [Room Climate Card](https://github.com/LinnFidelius/room-climate-card): Raumklima nach Stockwerken
+- [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons): Symbole im einheitlichen Stil
+
 ## Hinweise
 
 - Code und Texte dieses Projekts wurden mit Claude (KI von Anthropic) erstellt und vom Betreiber des Repositorys geprüft und getestet.
