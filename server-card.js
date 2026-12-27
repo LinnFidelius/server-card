@@ -2,7 +2,7 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox) und NAS
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.2.3';
+const SC_VERSION = '1.2.4';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
@@ -50,6 +50,11 @@ const SC_KIND = {
 
 // ---------- Hilfsfunktionen ----------
 const scIsObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+// Fokussiertes Element auch innerhalb verschachtelter Shadow-DOMs
+const scActive = () => { let a = document.activeElement; while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement; return a; };
+// Pfade, die in v leer sind, in d aber einen Wert haben
+const scEmptied = (v, d, pre = []) => Object.entries(d || {}).flatMap(([k, x]) => (scIsObj(x) ? scEmptied(v?.[k], x, [...pre, k])
+  : x !== undefined && x !== null && x !== '' && (v?.[k] === undefined || v[k] === null || v[k] === '') ? [[...pre, k]] : []));
 function scMerge(a, b) {
   const o = { ...a };
   for (const [k, v] of Object.entries(b || {})) o[k] = scIsObj(v) && scIsObj(a?.[k]) ? scMerge(a[k], v) : v;
@@ -1327,6 +1332,7 @@ class ServerCardEditor extends HTMLElement {
     main.computeLabel = (s) => this._label(s);
     main.addEventListener('value-changed', (e) => {
       e.stopPropagation();
+      this._holdEmpty(e.detail.value);
       let v = { ...e.detail.value, type: this._config.type };
       SC_LISTS.forEach((l) => { v = scSet(v, l.path, scGet(this._config, l.path) || []); });
       this._config = v;
@@ -1373,10 +1379,29 @@ class ServerCardEditor extends HTMLElement {
     if (p) p.header = `${SC_LISTS[li].title} (${(scGet(this._config, SC_LISTS[li].path) || []).length})`;
   }
 
+  // Leert man ein Feld, bleibt es leer, solange der Cursor darin steht; erst beim Verlassen erscheint wieder der Standardwert
+  _holdEmpty(v) {
+    const at = (o, q) => q.reduce((x, k) => x?.[k], o);
+    const neu = scEmptied(v, this._main.data);
+    this._empty = [...(this._empty || []).filter((q) => [undefined, null, ''].includes(at(v, q))), ...neu];
+    if (!neu.length) return;
+    const el = scActive();
+    clearInterval(this._emptyT);
+    this._emptyT = setInterval(() => {
+      if (this.isConnected && scActive() === el && this._empty.length) return;
+      clearInterval(this._emptyT); this._empty = []; this._mainData();
+    }, 200);
+  }
+
+  _mainData() {
+    const d = JSON.parse(JSON.stringify(scMerge(SC_DEFAULTS, this._config)));
+    (this._empty || []).forEach((q) => { const par = q.slice(0, -1).reduce((o, k) => o?.[k], d); if (par) delete par[q[q.length - 1]]; });
+    this._main.data = d;
+  }
+
   _refresh() {
     if (!this._main) return;
-    const data = scMerge(SC_DEFAULTS, this._config);
-    this._main.data = data;
+    this._mainData();
     SC_LISTS.forEach((l, li) => {
       const list = scGet(this._config, l.path) || [];
       if (list.length !== this._lens[li]) this._renderList(li);
