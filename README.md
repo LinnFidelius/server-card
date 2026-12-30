@@ -27,7 +27,7 @@ Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox)
 - Tippen auf die Kopfzeile klappt die ganze Karte auf und zu, langes Drücken öffnet die Weboberfläche
 - Symbol der Kopfzeile aus den [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons) in sieben Formen oder aus Home Assistant; ohne installierte Smart-Home-Icons erscheint ein Symbol von Home Assistant
 - Kurzname je Eintrag mit selbst gesetztem Zeilenumbruch, lange Namen stehen zweizeilig
-- Verlauf der Laufwerke mit Zeitauswahl (frei, 7 Tage, 3 Tage, 24 h, 6 h)
+- Verlauf der Laufwerke mit Zeitauswahl (frei, 1 Monat, 7 Tage, 1 Tag, 1 Stunde)
 - Helles und dunkles Design getrennt abgestimmt
 - Läuft in jedem Dashboard, auch in Strategie-Dashboards, weil keine Vorlagen in der Dashboard-Konfiguration nötig sind
 - Grafischer Editor mit Reitern, Farbauswahl und Verschieben per Griff; Gäste lassen sich automatisch suchen

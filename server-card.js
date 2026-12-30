@@ -2,7 +2,7 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox) und NAS
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.3.0';
+const SC_VERSION = '1.3.1';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
@@ -926,7 +926,7 @@ class ServerCard extends HTMLElement {
         const to = R.h ? undefined : Math.min(R.to, Date.now()), hours = R.h || (to - R.from) / 3600000;
         const data = this._histData(`dlg:${ids.join()}:${R.h || `${R.from}-${R.to}`}`, ids, R.h || `${R.from}-${R.to}`, 300, R.from, to);
         const w = Math.max(dlg.width(), 240);
-        const chips = `<button class="pc tap${R.h ? '' : ' an'}" data-act="free">Frei</button>${[[168, '7 T'], [72, '3 T'], [24, '24 h'], [6, '6 h']].map(([h, t]) => `<button class="pc tap${h === R.h ? ' an' : ''}" data-act="h:${h}">${t}</button>`).join('')}`;
+        const chips = `<button class="pc tap${R.h ? '' : ' an'}" data-act="free">Frei</button>${[[720, '1 Monat'], [168, '7 Tage'], [24, '1 Tag'], [1, '1 Std.']].map(([h, t]) => `<button class="pc tap${h === R.h ? ' an' : ''}" data-act="h:${h}">${t}</button>`).join('')}`;
         const leer = data && !data.some((x) => x.length);
         const chart = !data ? '<div class="cb leer">Verlauf wird geladen …</div>' : leer ? '<div class="cb leer">Keine Verlaufsdaten in diesem Zeitraum.</div>'
           : `<div class="cb">${scChart({ key: 'dlg', series: defs.map((d, i) => ({ ...d, axis: dual ? i : 0, data: data[i] })), hours, end: to, width: w, height: 210, axes: dual ? [{ auto: true }, { auto: true }] : [{ auto: true }], tip: dlg.tips.dlg, fmt: (x) => this._g1(x) })}</div>`;
@@ -1548,7 +1548,7 @@ class ServerCardEditor extends HTMLElement {
   }
   _tabView() {
     const c = this._c, st = scStyle(c.icon_style), icon = this._config.icon || SC_KIND[c.kind]?.icon || 'shi:server';
-    return this._group('verlauf', 'Verlauf', `${scDe(c.history_hours)} h${c.show_history ? '' : ', CPU und RAM aus'}`, () => `<em>Zeitraum in der Karte</em>${this._chips('data-cfg="history_hours" data-n', c.history_hours, [[168, '7 Tage'], [72, '3 Tage'], [24, '24 h'], [6, '6 h']])}
+    return this._group('verlauf', 'Verlauf', `${scDe(c.history_hours)} h${c.show_history ? '' : ', CPU und RAM aus'}`, () => `<em>Zeitraum in der Karte</em>${this._chips('data-cfg="history_hours" data-n', c.history_hours, [[720, '1 Monat'], [168, '7 Tage'], [24, '1 Tag'], [1, '1 Std.']])}
         ${this._num('history_hours', 'oder frei in Stunden')}
         ${this._switch('data-bool="show_history"', c.show_history, 'Bereich Verlauf für CPU und RAM')}`)
       + this._group('symbol', 'Symbol', c.show_icons ? SC_STYLES.find(([v]) => v === st)[1] : 'aus', () => `${this._switch('data-bool="show_icons"', c.show_icons, 'Symbol in der Kopfzeile')}
