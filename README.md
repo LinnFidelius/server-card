@@ -24,9 +24,13 @@ Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox)
 - Speicher: Balken mit belegt/gesamt (GB bzw. TB) und Prozent
 - Lüfter-Pop-up (Auswahl-Entität, aktiver Modus hervorgehoben, Umschalten mit Rückfrage) und Energie-Pop-up (Neustart/Aus mit Rückfrage)
 - Auf-/Zu-Zustand wahlweise nur im Browser oder in `input_boolean`-Helfern (gilt dann auf allen Geräten)
-- Langes Drücken auf die Kopfzeile öffnet die Weboberfläche
+- Tippen auf die Kopfzeile klappt die ganze Karte auf und zu, langes Drücken öffnet die Weboberfläche
+- Symbol der Kopfzeile aus den [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons) in sieben Formen oder aus Home Assistant; ohne installierte Smart-Home-Icons erscheint ein Symbol von Home Assistant
+- Kurzname je Eintrag mit selbst gesetztem Zeilenumbruch, lange Namen stehen zweizeilig
+- Verlauf der Laufwerke mit Zeitauswahl (frei, 7 Tage, 3 Tage, 24 h, 6 h)
+- Helles und dunkles Design getrennt abgestimmt
 - Läuft in jedem Dashboard, auch in Strategie-Dashboards, weil keine Vorlagen in der Dashboard-Konfiguration nötig sind
-- Grafischer Editor, Gäste lassen sich automatisch suchen
+- Grafischer Editor mit Reitern, Farbauswahl und Verschieben per Griff; Gäste lassen sich automatisch suchen
 
 Alle Bereiche erscheinen nur, wenn sie konfiguriert sind. Der Typ (`hypervisor` oder `nas`) legt nur Standard-Symbol und -Titel fest; jeder Bereich ist bei beiden Typen nutzbar.
 
@@ -123,7 +127,9 @@ storage:
 | Option | Standard | Beschreibung |
 |---|---|---|
 | `kind` | `hypervisor` | `hypervisor` oder `nas` (Standard-Symbol und -Titel) |
-| `name`, `icon` | je Typ | Titel und Symbol |
+| `name`, `icon` | je Typ | Titel und Symbol (`shi:…` oder `mdi:…`) |
+| `icon_style` | `3d-frei` | Form der Smart-Home-Icons: `3d-frei`, `3d`, `2d-frei`, `2d`, `icon-frei`, `icon`, `linie` |
+| `show_icons` | `true` | Symbol in der Kopfzeile |
 | `url` | – | Weboberfläche für langes Drücken auf die Kopfzeile |
 | `history_hours` | `24` | Zeitraum der Verläufe in Stunden |
 | `show_history` | `true` | Abschnitt „Verlauf“ für CPU/RAM; `false` blendet ihn ganz aus |
@@ -131,12 +137,14 @@ storage:
 | `host.*` | – | `status_entity`, `online_state`, `uptime_entity` (Zeitstempel oder Dauer), `temperature_entity`, `update_entity`, `backup_entity`, `backup_problem_entity`, `cpu_entity`, `ram_used_entity`, `ram_free_entity`, `ram_total_entity`, `ram_total` (fester Wert in GB), `ram_percent_entity`, `ram_chart_max` (Obergrenze der RAM-Achse im Verlauf in GB, 0 = automatisch auf die nächste durch 4 teilbare Zahl) |
 | `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168), `position` (`values` unter CPU/RAM oder `guests` rechts neben der Summe im Bereich Gäste) |
 | `controls` | – | `fan_entity`, `restart_entity`, `shutdown_entity` |
-| `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `symbol` (Kürzel in der Kurzinfo, bei zwei Linien automatisch ↓ und ↑), `color` |
-| `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `color`, `kind` (`vm`/`ct`, sonst automatisch) |
-| `drives` | – | `ok_states` (Standard `normal, initialized, ok, healthy`), `items` mit `name`, `status_entity`, `temperature_entity`, `sectors_entity`, `life_entity` |
-| `storage` | – | `items` mit `name`, `entity` (Prozent), `used_entity`, `total_entity` |
-| `helpers` | – | `history`, `network`, `guests`, `drives`, `storage` (`input_boolean`) |
+| `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `short`, `symbol` (Kürzel in der Kurzinfo, bei zwei Linien automatisch ↓ und ↑), `color` |
+| `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `short`, `color`, `kind` (`vm`/`ct`, sonst automatisch) |
+| `drives` | – | `ok_states` (Standard `normal, initialized, ok, healthy`), `items` mit `name`, `short`, `status_entity`, `temperature_entity`, `sectors_entity`, `life_entity` |
+| `storage` | – | `items` mit `name`, `short`, `entity` (Prozent), `used_entity`, `total_entity` |
+| `helpers` | – | `card` (ganze Karte), `history`, `network`, `guests`, `drives`, `storage` (`input_boolean`) |
 | `thresholds` | siehe Editor | `ram_free_warn` 4, `ram_free_crit` 2 (GB), `cpu_warn` 75, `cpu_crit` 90, `storage_warn` 85, `storage_crit` 95, `guest_cpu_warn` 90, `guest_ram_crit` 95 (%), `backup_max_age` 26 (h), `drive_temp_warn` 55 (°C) |
+
+`short` ist der Kurzname in der Karte; ein `|` setzt den Zeilenumbruch, z. B. `Medien|server`.
 
 Größen werden anhand der Einheit der Entität in GB umgerechnet (MB, GiB, TB …) und wie in Home Assistant angezeigt.
 
