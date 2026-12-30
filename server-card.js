@@ -1,8 +1,8 @@
 /*
- * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox) und NAS
+ * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox), NAS und Netzwerk
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.3.1';
+const SC_VERSION = '1.4.0';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
@@ -38,7 +38,10 @@ const SC_DEFAULTS = {
   },
   drives: { ok_states: 'normal, initialized, ok, healthy', items: [] },
   storage: { items: [] },
-  helpers: { card: '', history: '', network: '', guests: '', drives: '', storage: '' },
+  watcher: { entity: '', name: 'RAM-Wächter' }, // Wächter, der bei knappem RAM Gäste stufenweise stoppt
+  devices: { items: [] }, // Netzwerkgeräte (Switch, Access Points)
+  wifi: { items: [] },
+  helpers: { card: '', history: '', network: '', guests: '', drives: '', storage: '', watcher: '', devices: '', wifi: '' },
   thresholds: {
     ram_free_warn: 4, ram_free_crit: 2, cpu_warn: 75, cpu_crit: 90, storage_warn: 85, storage_crit: 95,
     guest_cpu_warn: 90, guest_ram_crit: 95, backup_max_age: 26, drive_temp_warn: 55,
@@ -48,6 +51,7 @@ const SC_DEFAULTS = {
 const SC_KIND = {
   hypervisor: { icon: 'shi:server', mdi: 'mdi:server', name: 'Server', guests: 'Gäste' },
   nas: { icon: 'shi:nas', mdi: 'mdi:nas', name: 'NAS', guests: 'Gäste' },
+  gateway: { icon: 'shi:router', mdi: 'mdi:router-network', name: 'Netzwerk', guests: 'Gäste' },
 };
 
 // ---------- Hilfsfunktionen ----------
@@ -345,8 +349,11 @@ class ServerCard extends HTMLElement {
     const msgInGuests = c.message.position === 'guests' && c.guests.items.length;
     if (c.message.entity && !msgInGuests) body += this._message();
     if (this._hasHistory()) body += this._section('history', this._historyTitle(), `${Number(c.history_hours) || 24} h`, () => this._historyCharts());
-    if (c.network.items.some((x) => x.entity)) body += this._section('network', 'Netzwerk', this._networkInfo(), () => this._network());
+    if (c.network.items.some((x) => x.entity)) body += this._section('network', c.kind === 'gateway' ? 'Internet' : 'Netzwerk', this._networkInfo(), () => this._network());
     if (c.guests.items.length) body += this._section('guests', 'Gäste', this._guestsInfo(), () => this._guests());
+    if (this._st(c.watcher.entity)) body += this._section('watcher', scEsc(c.watcher.name || 'RAM-Wächter'), this._watcherInfo(), () => this._watcher());
+    if (c.wifi.items.length) body += this._section('wifi', 'WLAN', this._wifiInfo(), () => this._wifi());
+    if (c.devices.items.length) body += this._section('devices', 'Geräte', this._devicesInfo(), () => this._devices());
     if (c.drives.items.length) body += this._section('drives', 'Laufwerke', this._drivesInfo(), () => this._drives());
     if (c.storage.items.length) body += this._section('storage', 'Speicher', this._storageInfo(), () => this._storage());
     return body;
@@ -659,6 +666,51 @@ class ServerCard extends HTMLElement {
     }).join('');
     const fuss = g.footer ? `<div class="klein dim" style="margin-top:6px">${scEsc(g.footer)}</div>` : '';
     return top + head + rows + fuss;
+  }
+
+  // ---------- RAM-Wächter ----------
+  // Sensor mit Attributen: geprueft, frei_gb, schwelle_gb, version, stufen: [{ name, ab_gb, status: laeuft|gestoppt|gesperrt|aus, seit }]
+  _wd() {
+    const s = this._st(this._c.watcher.entity), a = s?.attributes || {};
+    const st = Array.isArray(a.stufen) ? a.stufen : [];
+    const age = a.geprueft ? (Date.now() - new Date(a.geprueft)) / 60000 : null;
+    return { a, st, age, tot: age === null || age > 5, off: st.filter((x) => x.status === 'gestoppt'), sperr: st.filter((x) => x.status === 'gesperrt'), frei: Number(a.frei_gb) || 0, min: Number(a.schwelle_gb) || 0 };
+  }
+  _watcherInfo() {
+    const w = this._wd();
+    if (w.tot) return '<span class="rot">meldet sich nicht</span>';
+    const n = w.off.length + w.sperr.length;
+    return n ? `<span class="gelb">${n} ${n === 1 ? 'Gast' : 'Gäste'} pausiert</span>` : 'alles läuft';
+  }
+  _watcher() {
+    if (!this._wd().st.length) return '<div class="hinweis">Der RAM-Wächter hat noch nichts gemeldet.</div>';
+    const w = this._wd(), zeit = (d) => new Date(d).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    // Skala bis zum höchsten Wert, ab dem ein Gast wieder startet; Striche = Startwerte der Stufen
+    const max = Math.max(w.min * 2, ...w.st.map((x) => Number(x.ab_gb) || 0), 1) * 1.15, p = (v) => Math.min(100, v / max * 100);
+    const col = w.frei < w.min ? SC_COL.red : w.off.length ? SC_COL.yellow : SC_COL.green;
+    const top = `<div class="wdt"><span><b class="wdz">${this._fmt(w.frei)}</b> GB frei</span><span class="dim">stoppt unter ${this._fmt(w.min)} GB</span></div>
+      <div class="wdb"><div style="width:${p(w.frei)}%;background:${scInk(col)}"></div><i style="left:${p(w.min)}%"></i></div>`;
+    const T = { laeuft: ['läuft', ''], gestoppt: ['pausiert', 'gelb'], gesperrt: ['bis morgen aus', 'rot'], aus: ['von Hand aus', 'dim'] };
+    const rows = w.st.map((x, i) => { const [t, k] = T[x.status] || [x.status, 'dim'];
+      const n = x.status === 'gestoppt' ? `startet ab ${this._g1(Number(x.ab_gb))} GB frei` : x.status === 'gesperrt' ? 'zweimal gestoppt, startet am Folgetag' : '';
+      return `<div class="wdr"><span class="wdn">${i + 1}</span><span class="nm">${scEsc(x.name)}${n ? `<small class="dim">${n}</small>` : ''}</span><span class="r nw ${k}">${t}${x.seit && x.status === 'gestoppt' ? ` seit ${zeit(x.seit)}` : ''}</span></div>`; }).join('');
+    return `${top}<div class="klein dim" style="margin-top:10px">Reihenfolge beim Pausieren</div>${rows}
+      <div class="klein dim" style="margin-top:6px">${w.age === null ? 'noch nie geprüft' : `geprüft ${w.age < 1.5 ? 'gerade eben' : `vor ${Math.round(w.age)} min`}`}${w.a.version ? ` · Skript ${scEsc(w.a.version)}` : ''}</div>`;
+  }
+
+  // ---------- Netzwerk ----------
+  _wifiN(x) { const v = this._num(x.clients_entity); return isNaN(v) ? 0 : v; }
+  _wifiInfo() { const n = this._c.wifi.items.reduce((a, x) => a + this._wifiN(x), 0); return `${this._fmt(n, 0)} ${n === 1 ? 'Gerät' : 'Geräte'}`; }
+  _wifi() {
+    const L = this._c.wifi.items, max = Math.max(1, ...L.map((x) => this._wifiN(x)));
+    return L.map((x, i) => `<div class="sz wf tap" data-act="more:${scEsc(x.clients_entity || '')}"><span class="nm">${scName(x)}</span><div class="mb"><div style="width:${this._wifiN(x) / max * 100}%;background:${scInk(x.color || SC_PALETTE[i % SC_PALETTE.length])}"></div></div><span class="r">${this._fmt(this._wifiN(x), 0)}</span></div>`).join('');
+  }
+  _devOn(d) { const s = this._st(d.status_entity)?.state; return ['online', 'on', 'connected', 'home', 'verbunden', 'running'].includes(String(s).toLowerCase()); }
+  _devicesInfo() { const L = this._c.devices.items, off = L.filter((d) => !this._devOn(d)).length; return off ? `<span class="rot">${off} offline</span>` : `${L.length} online`; }
+  _devices() {
+    const L = this._c.devices.items, cell = (id, u = ' %') => { const v = this._num(id); return isNaN(v) ? '–' : `${Math.round(v)}${u}`; };
+    return `<div class="nvz kopfz"><span></span><span class="r">CPU</span><span class="r">RAM</span><span class="r">seit</span></div>${L.map((d) => { const on = this._devOn(d);
+      return `<div class="nvz tap" data-act="more:${scEsc(d.status_entity || '')}"><span class="nm">${scName(d)}${this._st(d.update_entity)?.state === 'on' ? ' <span class="gelb klein">Update</span>' : ''}</span>${on ? `<span class="r">${cell(d.cpu_entity)}</span><span class="r">${cell(d.ram_entity)}</span><span class="r dim">${this._dauer(this._hours(d.uptime_entity), true)}</span>` : '<span class="r rot" style="grid-column:span 3">offline</span>'}</div>`; }).join('')}`;
   }
 
   _drivesInfo() {
@@ -1304,6 +1356,11 @@ const SC_CSS = `
   svg.ch { display:block; overflow:visible; }
   svg.ch text { font-size:10px; fill:var(--secondary-text-color); } svg.ch .ad { font-weight:700; fill:var(--primary-text-color); }
   svg.ch .gl { stroke:var(--divider-color); stroke-dasharray:3 3; }
+  .wdt { display:flex; justify-content:space-between; align-items:baseline; gap:8px; } .wdz { font-size:18px; font-weight:600; }
+  .wdb { position:relative; height:10px; border-radius:5px; background:var(--divider-color); margin-top:6px; } .wdb > div { height:10px; border-radius:5px; } .wdb i { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; background:var(--primary-text-color); }
+  .wdr { display:grid; grid-template-columns:20px 1fr auto; gap:8px; align-items:center; min-height:34px; } .wdr small { display:block; font-size:11px; } .wdn { width:20px; height:20px; border-radius:50%; background:var(--soft); display:grid; place-items:center; font-size:11px; }
+  .nvz { display:grid; grid-template-columns:1fr 44px 44px 44px; gap:8px; align-items:center; min-height:36px; } .nvz.kopfz { min-height:18px; font-size:11px; color:var(--secondary-text-color); } .nvz .klein { margin:0; }
+  .sz.wf { grid-template-columns:minmax(100px,38%) 1fr 34px; min-height:36px; }
   .legende { display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:center; font-size:11px; margin-top:4px; }
   .ct { font-size:11px; color:var(--secondary-text-color); margin:8px 0 2px; }
   .chwrap { position:relative; touch-action:pan-y; cursor:crosshair; }
@@ -1371,12 +1428,15 @@ const SC_FORMS = {
   werte: { path: ['host'], f: [['cpu_entity', 'CPU-Auslastung (%)', scE('sensor')], ['ram_used_entity', 'RAM belegt', scE('sensor')], ['ram_free_entity', 'RAM frei (falls kein „belegt“)', scE('sensor')], ['ram_total_entity', 'RAM gesamt', scE('sensor')], ['ram_percent_entity', 'RAM-Auslastung (%) für den Verlauf', scE('sensor')]] },
   message: { path: ['message'], f: [['entity', 'Entität', scE()]] },
   controls: { path: ['controls'], f: [['fan_entity', 'Lüftermodus (Auswahl)', scE(['select', 'input_select'])], ['restart_entity', 'Neustart', scE(['button', 'script'])], ['shutdown_entity', 'Ausschalten', scE(['button', 'script', 'switch'])]] },
-  helpers: { path: ['helpers'], f: [['card', 'Ganze Karte'], ['history', 'Verlauf CPU/RAM'], ['network', 'Netzwerk'], ['guests', 'Gäste'], ['drives', 'Laufwerke'], ['storage', 'Speicher']].map(([n, t]) => [n, t, scE('input_boolean')]) },
+  helpers: { path: ['helpers'], f: [['card', 'Ganze Karte'], ['history', 'Verlauf CPU/RAM'], ['network', 'Netzwerk'], ['guests', 'Gäste'], ['drives', 'Laufwerke'], ['storage', 'Speicher'], ['watcher', 'RAM-Wächter'], ['wifi', 'WLAN'], ['devices', 'Netzwerkgeräte']].map(([n, t]) => [n, t, scE('input_boolean')]) },
+  watcher: { path: ['watcher'], f: [['entity', 'Sensor des RAM-Wächters', scE('sensor')]] },
 };
 const SC_LISTS = {
   guests: { title: 'Gäste', one: 'Gast', neu: 'Neuer Gast', color: true, f: [] },
   network: { title: 'Netzwerk', one: 'Linie', neu: 'Neue Linie', color: true, f: [['entity', 'Entität', scE('sensor')]] },
   drives: { title: 'Laufwerke', one: 'Laufwerk', neu: 'Neues Laufwerk', f: [['status_entity', 'Status', scE('sensor')], ['temperature_entity', 'Temperatur', scE('sensor')], ['sectors_entity', 'Fehlerhafte Sektoren', scE()], ['life_entity', 'Restlebensdauer', scE()]] },
+  wifi: { title: 'WLAN', one: 'WLAN', neu: 'Neues WLAN', color: true, f: [['clients_entity', 'Verbundene Geräte (Anzahl)', scE('sensor')]] },
+  devices: { title: 'Netzwerkgeräte', one: 'Gerät', neu: 'Neues Gerät', f: [['status_entity', 'Zustand', scE()], ['cpu_entity', 'CPU-Auslastung (%)', scE('sensor')], ['ram_entity', 'Speicherauslastung (%)', scE('sensor')], ['uptime_entity', 'Laufzeit oder letzter Start', scE('sensor')], ['update_entity', 'Update', scE('update')]] },
   storage: { title: 'Speicher', one: 'Speicher', neu: 'Neuer Speicher', f: [['entity', 'Belegung in Prozent', scE('sensor')], ['used_entity', 'Belegt', scE('sensor')], ['total_entity', 'Gesamt', scE('sensor')]] },
 };
 const SC_SUFFIX = { status: 'Status', cpu: 'CPU', ram_percent: 'RAM %', ram_max: 'RAM max.', uptime: 'Laufzeit', start: 'Starten', stop: 'Stoppen', shutdown: 'Herunterfahren', restart: 'Neustart' };
@@ -1491,7 +1551,7 @@ class ServerCardEditor extends HTMLElement {
   }
 
   // ---------- Listen ----------
-  _itemTitle(k, x) { return scPlain(x.name || x.key || x.entity || x.status_entity || x.temperature_entity || x.used_entity || SC_LISTS[k].neu); }
+  _itemTitle(k, x) { return scPlain(x.name || x.key || x.entity || x.status_entity || x.temperature_entity || x.used_entity || x.clients_entity || SC_LISTS[k].neu); }
   _undoBar(k) {
     const u = this._undo;
     return u && u.k === k ? `<div class="undo"><span>${scEsc(u.label)} entfernt</span><button data-undo>Rückgängig</button></div>` : '';
@@ -1500,7 +1560,7 @@ class ServerCardEditor extends HTMLElement {
     const L = SC_LISTS[k];
     const rows = this._items(k).map((x, i) => {
       const open = this._open[k] === i, a = `data-k="${k}" data-i="${i}"`;
-      const sub = k === 'guests' ? (x.key ? `sensor.${x.key}…` : 'Kennung fehlt') : (x.entity || x.temperature_entity || x.status_entity || x.used_entity || 'Entität fehlt');
+      const sub = k === 'guests' ? (x.key ? `sensor.${x.key}…` : 'Kennung fehlt') : (x.entity || x.temperature_entity || x.status_entity || x.used_entity || x.clients_entity || 'Entität fehlt');
       const body = open ? `<div class="body">
         ${k === 'guests' ? `<em>Kennung (Teil der Entitäts-ID) ${this._info(`key${i}`)}</em>${this._help(`key${i}`, 'Die Entitäten ergeben sich aus Kennung und Endung, z. B. sensor.&lt;Kennung&gt;_status. Die Endungen lassen sich unten ändern.')}${this._text(`data-item="key" ${a}`, x.key)}
         <em>Nummer (z. B. VM-ID)</em>${this._text(`data-item="id" ${a}`, x.id)}` : ''}
@@ -1527,6 +1587,9 @@ class ServerCardEditor extends HTMLElement {
         <em>Einheit</em>${this._chips('data-cfg="network.unit"', c.network.unit, SC_RATE_UNITS.map((u) => [u, u]), true)}
         ${this._num('network.mini_hours', 'Minikurve in Stunden')}
         ${this._switch('data-bool="network.dual_axis"', c.network.dual_axis, 'Getrennte y-Achsen bei zwei Linien')}`)
+      + this._group('watcher', 'RAM-Wächter', this._count(['watcher'], ['entity']), () => `${this._form('watcher')}<p>Zeigt, was ein Wächter bei knappem RAM pausiert hat. Welche Attribute der Sensor braucht, steht in der Anleitung auf GitHub.</p><em>Titel</em>${this._path('watcher.name')}`)
+      + this._group('wifi', 'WLAN', n('wifi'), () => this._list('wifi'))
+      + this._group('devices', 'Netzwerkgeräte', n('devices'), () => this._list('devices'))
       + this._group('drives', 'Laufwerke', n('drives'), () => `${this._list('drives')}
         <em>Zustände „in Ordnung“ ${this._info('okst')}</em>${this._help('okst', 'Mit Komma getrennt. Sektoren und Lebensdauer dürfen Binärsensoren (an = Problem) oder Zahlen sein.')}${this._path('drives.ok_states')}`)
       + this._group('storage', 'Speicher', n('storage'), () => `${this._list('storage')}<p>Prozent oder belegt und gesamt; mit belegt und gesamt stehen auch die Mengen in der Karte.</p>`);
@@ -1535,7 +1598,7 @@ class ServerCardEditor extends HTMLElement {
   // ---------- Übrige Reiter ----------
   _tabBase() {
     const c = this._c, keys = (k) => SC_FORMS[k].f.map(([n]) => n);
-    return this._group('karte', 'Karte', `${c.kind === 'nas' ? 'NAS' : 'Hypervisor'}, ${this._config.name || SC_KIND[c.kind]?.name || ''}`, () => `<em>Typ</em>${this._chips('data-cfg="kind"', c.kind, [['hypervisor', 'Hypervisor'], ['nas', 'NAS']])}
+    return this._group('karte', 'Karte', `${{ nas: 'NAS', gateway: 'Netzwerk' }[c.kind] || 'Hypervisor'}, ${this._config.name || SC_KIND[c.kind]?.name || ''}`, () => `<em>Typ</em>${this._chips('data-cfg="kind"', c.kind, [['hypervisor', 'Hypervisor'], ['nas', 'NAS'], ['gateway', 'Netzwerk']])}
         <em>Titel</em>${this._path('name', SC_KIND[c.kind]?.name)}
         <em>Weboberfläche (langes Drücken auf die Kopfzeile)</em>${this._path('url', 'https://…')}`)
       + this._group('status', 'Kopfzeile', this._count(['host'], keys('status')), () => `${this._form('status')}<em>Zustand für „online“</em>${this._path('host.online_state', 'automatisch')}`)
@@ -1771,6 +1834,6 @@ if (!customElements.get('server-card-editor')) customElements.define('server-car
 if (!customElements.get('server-card-dialog')) customElements.define('server-card-dialog', ServerCardDialog);
 window.customCards = window.customCards || [];
 if (!window.customCards.find((c) => c.type === 'server-card')) {
-  window.customCards.push({ type: 'server-card', name: 'Server', description: 'Kompakte Übersicht für Hypervisor (z. B. Proxmox) und NAS', preview: false });
+  window.customCards.push({ type: 'server-card', name: 'Server', description: 'Kompakte Übersicht für Hypervisor (z. B. Proxmox), NAS und Netzwerk', preview: false });
 }
 console.info(`%c SERVER-CARD %c ${SC_VERSION} `, 'background:#5B9BD5;color:#000;font-weight:bold', 'background:#C6E0B4;color:#000');

@@ -20,6 +20,8 @@ Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox)
 - Meldungszeile (z. B. ein `input_text` einer Automation), Tippen zeigt die letzten Meldungen
 - Netzwerk: Live-Zeilen mit Minikurve, Einheiten werden automatisch umgerechnet (z. B. kB/s → Mbit/s), Verlauf mit getrennten y-Achsen
 - Gäste: Maximalbelegung mit Überbuchungs-Anzeige, Zeile je Gast mit CPU, RAM, GB und Laufzeit; Tippen öffnet Starten, Herunterfahren (nur VM), Neustart und Stoppen mit Rückfrage
+- RAM-Wächter: freier RAM mit Schwelle, Reihenfolge beim Pausieren, welche Gäste gerade pausiert oder bis zum Folgetag gesperrt sind
+- Netzwerk-Typ für Router bzw. Gateway: Durchsatz, verbundene Geräte je WLAN, Tabelle der Netzwerkgeräte mit CPU, Speicher, Laufzeit und Update-Hinweis
 - Laufwerke: Tabelle mit Status, Temperatur, Sektoren und Restlebensdauer; Temperaturverlauf je Laufwerk oder für alle
 - Speicher: Balken mit belegt/gesamt (GB bzw. TB) und Prozent
 - Lüfter-Pop-up (Auswahl-Entität, aktiver Modus hervorgehoben, Umschalten mit Rückfrage) und Energie-Pop-up (Neustart/Aus mit Rückfrage)
@@ -32,7 +34,7 @@ Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox)
 - Läuft in jedem Dashboard, auch in Strategie-Dashboards, weil keine Vorlagen in der Dashboard-Konfiguration nötig sind
 - Grafischer Editor mit Reitern, Farbauswahl und Verschieben per Griff; Gäste lassen sich automatisch suchen
 
-Alle Bereiche erscheinen nur, wenn sie konfiguriert sind. Der Typ (`hypervisor` oder `nas`) legt nur Standard-Symbol und -Titel fest; jeder Bereich ist bei beiden Typen nutzbar.
+Alle Bereiche erscheinen nur, wenn sie konfiguriert sind. Der Typ (`hypervisor`, `nas` oder `gateway`) legt nur Standard-Symbol und -Titel fest; jeder Bereich ist bei allen Typen nutzbar.
 
 ## Installation über den Marketplace
 
@@ -122,11 +124,46 @@ storage:
       total_entity: sensor.nas_volume_1_gesamtgrosse
 ```
 
+## Beispiel: Netzwerk
+
+```yaml
+type: custom:server-card
+kind: gateway
+name: Netzwerk
+host:
+  status_entity: sensor.gateway_zustand
+  uptime_entity: sensor.gateway_betriebszeit
+  temperature_entity: sensor.gateway_cpu_temperatur
+  cpu_entity: sensor.gateway_cpu_auslastung
+  ram_percent_entity: sensor.gateway_speicherauslastung
+wifi:
+  items:
+    - { name: Zuhause, clients_entity: sensor.wlan_zuhause_clients }
+devices:
+  items:
+    - name: Switch
+      status_entity: sensor.switch_zustand
+      cpu_entity: sensor.switch_cpu_auslastung
+      ram_entity: sensor.switch_speicherauslastung
+      uptime_entity: sensor.switch_betriebszeit
+```
+
+## Sensor für den RAM-Wächter
+
+Die Karte liest einen Sensor, den ein eigenes Skript auf dem Hypervisor regelmäßig füllt, z. B. über einen Webhook und einen Template-Sensor. Attribute:
+
+| Attribut | Bedeutung |
+|---|---|
+| `geprueft` | Zeitpunkt der letzten Prüfung (ISO); nach 5 Minuten ohne Meldung zeigt die Karte „meldet sich nicht“ |
+| `frei_gb`, `schwelle_gb` | freier RAM und Grenze, unter der pausiert wird |
+| `version` | Version des Skripts (optional) |
+| `stufen` | Liste in der Reihenfolge des Pausierens: `name`, `ab_gb` (startet wieder ab so viel freiem RAM), `status` (`laeuft`, `gestoppt`, `gesperrt`, `aus`), `seit` (ISO) |
+
 ## Alle Optionen
 
 | Option | Standard | Beschreibung |
 |---|---|---|
-| `kind` | `hypervisor` | `hypervisor` oder `nas` (Standard-Symbol und -Titel) |
+| `kind` | `hypervisor` | `hypervisor`, `nas` oder `gateway` (Standard-Symbol und -Titel) |
 | `name`, `icon` | je Typ | Titel und Symbol (`shi:…` oder `mdi:…`) |
 | `icon_style` | `3d-frei` | Form der Smart-Home-Icons: `3d-frei`, `3d`, `2d-frei`, `2d`, `icon-frei`, `icon`, `linie` |
 | `show_icons` | `true` | Symbol in der Kopfzeile |
@@ -141,7 +178,10 @@ storage:
 | `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `short`, `color`, `kind` (`vm`/`ct`, sonst automatisch) |
 | `drives` | – | `ok_states` (Standard `normal, initialized, ok, healthy`), `items` mit `name`, `short`, `status_entity`, `temperature_entity`, `sectors_entity`, `life_entity` |
 | `storage` | – | `items` mit `name`, `short`, `entity` (Prozent), `used_entity`, `total_entity` |
-| `helpers` | – | `card` (ganze Karte), `history`, `network`, `guests`, `drives`, `storage` (`input_boolean`) |
+| `watcher` | – | `entity` (Sensor des RAM-Wächters, siehe unten), `name` (Standard `RAM-Wächter`) |
+| `wifi` | – | `items` mit `name`, `short`, `clients_entity` (Anzahl verbundener Geräte), `color` |
+| `devices` | – | `items` mit `name`, `short`, `status_entity`, `cpu_entity`, `ram_entity`, `uptime_entity`, `update_entity` |
+| `helpers` | – | `card` (ganze Karte), `history`, `network`, `guests`, `drives`, `storage`, `watcher`, `wifi`, `devices` (`input_boolean`) |
 | `thresholds` | siehe Editor | `ram_free_warn` 4, `ram_free_crit` 2 (GB), `cpu_warn` 75, `cpu_crit` 90, `storage_warn` 85, `storage_crit` 95, `guest_cpu_warn` 90, `guest_ram_crit` 95 (%), `backup_max_age` 26 (h), `drive_temp_warn` 55 (°C) |
 
 `short` ist der Kurzname in der Karte; ein `|` setzt den Zeilenumbruch, z. B. `Medien|server`.
