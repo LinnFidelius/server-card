@@ -2,7 +2,7 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox), NAS und Netzwerk
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.5.0';
+const SC_VERSION = '1.5.1';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
@@ -695,7 +695,8 @@ class ServerCard extends HTMLElement {
     const pause = (x) => x && (x.status === 'gestoppt' || x.status === 'gesperrt');
     let top = '';
     if (tot) {
-      const reserve = Number(g.reserve) || 0, summe = an.reduce((a, x) => a + x.mx, 0) + reserve, ueber = summe - tot;
+      // Anteil des Hosts: was er gerade wirklich belegt, ohne Messwert die eingetragene Reserve
+      const reserve = isNaN(host) ? Number(g.reserve) || 0 : host, summe = an.reduce((a, x) => a + x.mx, 0) + reserve, ueber = summe - tot;
       const skala = Math.max(summe, tot) * 1.03, w = (x) => x / skala * 100;
       const balken = (key, extra, zone) => `<div class="maxbar">${an.map((x) => `<div style="width:${w(x[key])}%;background:${scInk(x.c)}"></div>`).join('')}<div style="width:${w(extra)}%;background:${SC_COL.rest}"></div>${zone > 0 ? `<div class="ueber" style="left:${w(tot)}%;width:${w(zone)}%"></div>` : ''}<div class="linie" style="left:${w(tot)}%"></div></div>`;
       const luft = wd && !wd.tot ? wd.frei - wd.min : NaN;
@@ -707,12 +708,12 @@ class ServerCard extends HTMLElement {
     const skala = Math.max(...an.map((x) => x.mx), host || 0, 1);
     const nr = (x) => (wd ? `<span class="${x ? `wdn${pause(x) ? ' an' : ''}` : ''}">${x ? x.nr : ''}</span>` : '');
     const bar = (pct, col, blass = 0) => `<div class="mb${blass ? ' offen' : ''}">${blass ? `<i style="width:${Math.min(blass, 100)}%;background:${scInk(col)}"></i>` : ''}<div style="width:${Math.min(Math.max(pct, 0), 100)}%;background:${scInk(col)}"></div></div>`;
-    const kl = wd ? 'gz' : 'gz ohne';
+    const kl = `gz${wd ? '' : ' ohne'}${this._width < 440 ? ' eng' : ''}`;
     const warum = (x) => (x.status === 'gesperrt' ? '<span class="rot">zweimal gestoppt, startet morgen</span>' : `<span class="gelb">pausiert${x.seit ? ` seit ${new Date(x.seit).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}${Number(x.ab_gb) ? ` · startet ab ${this._g1(Number(x.ab_gb))} GB frei` : ''}</span>`);
     const head = `<div class="${kl} kopfz">${wd ? '<span></span>' : ''}<span></span><span></span><span>CPU</span><span>RAM</span><span class="r">GB</span><span class="r">frei</span></div>`;
     const rows = all.filter((x) => x.an || pause(x.st)).map((x) => {
       const cpu = this._n0(`sensor.${x.x.key}${g.suffixes.cpu}`), crit = x.p >= t.guest_ram_crit;
-      const label = `<span class="nm">${scName(x.x, x.x.key)}${x.x.id !== undefined && x.x.id !== '' ? ` <span class="gid">${scEsc(x.x.id)}</span>` : ''}</span>`;
+      const label = `<span class="nm" lang="de">${scName(x.x, x.x.key)}${x.x.id !== undefined && x.x.id !== '' ? ` <span class="gid">${scEsc(x.x.id)}</span>` : ''}</span>`;
       return `<div class="${kl} tap" data-act="guest:${x.i}" role="button" tabindex="0">${nr(x.an && pause(x.st) ? { ...x.st, status: 'laeuft' } : x.st)}<span class="farbe" style="background:${scInk(x.c)}"></span>${label}${x.an
         ? `${bar(cpu, cpu >= t.guest_cpu_warn ? SC_COL.red : SC_COL.grey)}${bar(x.used / skala * 100, x.c, x.mx / skala * 100)}<span class="r nw"${crit ? ' style="color:var(--rot);font-weight:600"' : ''}>${this._fmt(x.used)}/${this._g1(x.mx)}</span><span class="r nw ${crit ? 'rot' : x.p >= t.guest_ram_warn ? 'gelb' : 'dim'}">${this._fmt(Math.max(x.mx - x.used, 0))}</span>`
         : `<span class="r" style="grid-column:span 4">${warum(x.st)}</span>`}</div>`;
@@ -1492,8 +1493,9 @@ const SC_CSS = `
   .maxbar { position:relative; display:flex; height:12px; border-radius:3px; background:var(--divider-color); }
   .ueber { position:absolute; top:0; bottom:0; background:repeating-linear-gradient(45deg,rgba(255,91,91,.45) 0 4px,transparent 4px 8px); }
   .linie { position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--primary-text-color); }
-  .gz { display:grid; grid-template-columns:18px 10px minmax(0,1fr) 30px minmax(50px,26%) 46px 26px; gap:6px; align-items:center; min-height:30px; } .gz.ohne { grid-template-columns:10px minmax(0,1fr) 30px minmax(50px,26%) 46px 26px; }
-  .gid { font-size:11px; color:var(--secondary-text-color); opacity:.75; }
+  .gz { display:grid; grid-template-columns:18px 10px minmax(0,1fr) var(--cw,30px) var(--rw,minmax(50px,26%)) 46px 26px; gap:6px; align-items:center; min-height:30px; } .gz.ohne { grid-template-columns:10px minmax(0,1fr) var(--cw,30px) var(--rw,minmax(50px,26%)) 46px 26px; }
+  .gz.eng { --cw:24px; --rw:54px; } .gz .nm { hyphens:auto; -webkit-hyphens:auto; }
+  .gid { white-space:nowrap; overflow-wrap:normal; font-size:11px; color:var(--secondary-text-color); opacity:.75; }
   .mz { display:flex; justify-content:space-between; gap:8px; margin:2px 0 5px; } .mz b { font-weight:600; } .mz > :last-child { text-align:right; } .maxbar { margin-bottom:10px; overflow:visible; }
   .ausz { display:flex; flex-wrap:wrap; align-items:center; gap:0 12px; margin-top:4px; } .ausz button { background:none; border:0; padding:0; min-height:32px; font:inherit; color:var(--secondary-text-color); }
   .gz.kopfz, .dz.kopfz { font-size:11px; color:var(--secondary-text-color); min-height:18px; }
@@ -1738,7 +1740,7 @@ class ServerCardEditor extends HTMLElement {
   _tabLists() {
     const c = this._c, n = (k) => { const l = this._items(k).length; return l ? `${l} ${l === 1 ? 'Eintrag' : 'Einträge'}` : 'nicht genutzt'; };
     return this._group('guests', 'Gäste', n('guests'), () => `${this._list('guests')}
-        <div class="sect"></div>${this._num('guests.reserve', 'Reserve für den Host in GB', 0.5)}
+        <div class="sect"></div>${this._num('guests.reserve', 'Reserve für den Host in GB (nur ohne Messwert)', 0.5)}
         <em>Fußzeile (z. B. Abschaltreihenfolge)</em>${this._path('guests.footer')}
         <em>Zustand „läuft“</em>${this._path('guests.running_state')}
         ${this._foldBox('suf', 'Endungen der Entitäten', () => `<div class="grid2">${Object.entries(SC_SUFFIX).map(([k, t]) => `<div><em>${t}</em>${this._path(`guests.suffixes.${k}`)}</div>`).join('')}</div>`)}`)

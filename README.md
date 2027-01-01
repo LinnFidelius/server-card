@@ -72,7 +72,7 @@ host:
 message:
   entity: input_text.ram_meldung
 guests:
-  reserve: 3.5            # GB, die der Host selbst braucht
+  reserve: 3.5            # GB für den Host, nur wenn der belegte RAM nicht gemessen wird
   footer: "Abschaltreihenfolge: VM B → CT C"
   items:
     - { key: vm_a, id: 100, name: VM A }
@@ -177,7 +177,7 @@ Eine Stufe gehört zu dem Gast mit gleicher Nummer oder gleichem Namen (Zusätze
 | `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168), `position` (`values` unter CPU/RAM oder `guests` am Ende des Bereichs Gäste) |
 | `controls` | – | `fan_entity`, `restart_entity`, `shutdown_entity` |
 | `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `short`, `symbol` (Kürzel in der Kurzinfo, bei zwei Linien automatisch ↓ und ↑), `color` |
-| `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `short`, `color`, `kind` (`vm`/`ct`, sonst automatisch), `stage` (Name der Stufe beim RAM-Wächter, sonst automatisch) |
+| `guests` | – | `reserve` (GB für den Host in der Maximalbelegung; zählt nur, wenn der belegte RAM nicht gemessen wird, sonst gilt die tatsächliche Belegung), `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `short`, `color`, `kind` (`vm`/`ct`, sonst automatisch), `stage` (Name der Stufe beim RAM-Wächter, sonst automatisch) |
 | `drives` | – | `ok_states` (Standard `normal, initialized, ok, healthy`), `items` mit `name`, `short`, `status_entity`, `temperature_entity`, `sectors_entity`, `life_entity` |
 | `storage` | – | `items` mit `name`, `short`, `entity` (Prozent), `used_entity`, `total_entity` |
 | `watcher` | – | `entity` (Sensor des RAM-Wächters, siehe unten), `name` (Standard `RAM-Wächter`) |
