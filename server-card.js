@@ -2,7 +2,7 @@
  * Server Card – kompakte Home-Assistant-Karte für Hypervisor (z. B. Proxmox), NAS und Netzwerk
  * Erstellt mit Claude (Anthropic). MIT-Lizenz.
  */
-const SC_VERSION = '1.4.0';
+const SC_VERSION = '1.5.0';
 
 // Farben: Pastelltöne für Gäste/Linien, kräftige Töne für Zustände
 const SC_PALETTE = ['#5B9BD5', '#C6E0B4', '#FFCCFF', '#FFE8A2', '#9AC1E4', '#CCCCFF', '#99CCCC', '#CCCC99',
@@ -44,7 +44,7 @@ const SC_DEFAULTS = {
   helpers: { card: '', history: '', network: '', guests: '', drives: '', storage: '', watcher: '', devices: '', wifi: '' },
   thresholds: {
     ram_free_warn: 4, ram_free_crit: 2, cpu_warn: 75, cpu_crit: 90, storage_warn: 85, storage_crit: 95,
-    guest_cpu_warn: 90, guest_ram_crit: 95, backup_max_age: 26, drive_temp_warn: 55,
+    guest_cpu_warn: 90, guest_ram_warn: 90, guest_ram_crit: 95, backup_max_age: 26, drive_temp_warn: 55,
   },
 };
 
@@ -88,10 +88,10 @@ const SC_STYLES = [['3d-frei', '3D'], ['3d', '3D Sockel'], ['2d-frei', '2D'], ['
 const scStyle = (v, d = '3d-frei') => (SC_STYLES.some(([k]) => k === v) ? v : d);
 // Zeitmarken auf runden Stunden bzw. Tagen
 function scTimes(x0, x1) {
-  const H = 3600000, h = (x1 - x0) / H, st = [0.25, 0.5, 1, 2, 4, 6, 12, 24, 48, 96, 168, 336, 720, 1440, 4320].find((x) => h / x <= 6.5) || 8760;
+  const H = 3600000, h = (x1 - x0) / H, st = [1 / 12, 0.25, 0.5, 1, 2, 4, 6, 12, 24, 48, 96, 168, 336, 720, 1440, 4320].find((x) => h / x <= 6.5) || 8760;
   const d = new Date(x0), out = []; d.setHours(0, 0, 0, 0);
   for (let i = 0; i < 5000; i++) {
-    const t = st < 24 ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, i * st * 60) : new Date(d.getFullYear(), d.getMonth(), d.getDate() + i * st / 24);
+    const t = st < 24 ? new Date(d.getFullYear(), d.getMonth(), d.getDate(), 0, Math.round(i * st * 60)) : new Date(d.getFullYear(), d.getMonth(), d.getDate() + i * st / 24);
     if (t > x1) break;
     if (t >= x0) out.push(t);
   }
@@ -155,6 +155,7 @@ class ServerCard extends HTMLElement {
     this.attachShadow({ mode: 'open' });
     scCalm(this, this.shadowRoot);
     this._hist = {};
+    this._z = {};
     this._width = 360;
     this._html = '';
   }
@@ -181,7 +182,9 @@ class ServerCard extends HTMLElement {
   setConfig(config) {
     if (!config) throw new Error('Keine Konfiguration');
     const kind = SC_KIND[config.kind] ? config.kind : 'hypervisor';
+    const alt = this._c?.history_hours;
     this._c = scMerge(SC_DEFAULTS, config);
+    if (alt !== this._c.history_hours) this._z = {};
     this._c.kind = kind;
     this._c.name = config.name || SC_KIND[kind].name;
     this._c.icon = config.icon || SC_KIND[kind].icon;
@@ -317,9 +320,48 @@ class ServerCard extends HTMLElement {
         this._html = '';
         this._render();
         if (this._dlg) this._dlg.update();
-      }).catch(() => { this._hist[key] = { ...(this._hist[key] || {}), loading: false, ts: Date.now(), hours, ids: ids.join() }; });
+      }).catch(() => { const a = this._hist[key]; this._hist[key] = { data: a?.hours === hours && a.ids === ids.join() && a.data ? a.data : ids.map(() => []), loading: false, ts: Date.now(), hours, ids: ids.join() }; });
     }
     return h?.data && h.ids === ids.join() && h.hours === hours ? h.data : null;
+  }
+
+  // ---------- Zeitraum und Ausschnitt der Verläufe ----------
+  _zs(k) { return (this._z[k] = this._z[k] || scZ(Number(this._c.history_hours) || 24)); }
+  // Daten des ganzen Zeitraums; im Ausschnitt eines langen Zeitraums (nur Stundenmittel) lädt die Karte feinere Werte nach
+  _zData(z, key, ids) {
+    const [a, b] = scVoll(z);
+    const voll = this._histData(key, ids, z.h || `${z.from}-${z.to}`, 300, z.h ? undefined : z.from, z.h ? undefined : b);
+    if (!voll || !z.v || !z.ruhe || b - a <= 8 * 86400000) return voll;
+    const fein = this._histData(`${key}:fein`, ids, z.v.join('-'), 1e9, z.v[0], z.v[1]);
+    return fein ? voll.map((x, i) => (fein[i]?.length ? fein[i] : x)) : voll;
+  }
+  _zLabel(z) { return z.h ? { 720: '1 Monat', 168: '7 Tage' }[z.h] || `${this._g1(z.h)} h` : 'Frei'; }
+  _zWahl(k, z) {
+    return `<div class="pz"><button class="pc tap${z.h ? '' : ' an'}" data-act="zf:${k}" aria-pressed="${!z.h}">Frei</button>${[[720, '1 Monat'], [168, '7 Tage'], [24, '1 Tag'], [1, '1 Std.']].map(([h, t]) => `<button class="pc tap${h === z.h ? ' an' : ''}" data-act="zh:${k}:${h}" aria-pressed="${h === z.h}">${t}</button>`).join('')}</div>`;
+  }
+  // Eine feste Zeile unter dem Diagramm: Hinweis, freier Zeitraum oder Ausschnitt mit Slider
+  _zFuss(k, z) {
+    if (z.v) {
+      const [a, b] = z.v, V = scVoll(z), n = Math.max(V[1] - V[0], 1), w = Math.min((b - a) / n, 1), p = n > b - a ? Math.max(0, Math.min(1, (a - V[0]) / (n - (b - a)))) : 0;
+      return `<div class="zz"><button class="zx tap" data-act="zx:${k}" aria-label="Zoom aufheben"><span>${scSpanne(a, b)}</span><b>×</b></button><div class="zsl" data-z="${k}" role="slider" tabindex="0" aria-label="Ausschnitt verschieben" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(p * 100)}" aria-valuetext="${scSpanne(a, b)}"><i style="width:max(36px,${(w * 100).toFixed(2)}%);left:calc((100% - max(36px,${(w * 100).toFixed(2)}%)) * ${p.toFixed(4)})"></i></div></div>`;
+    }
+    if (!z.h) return `<div class="zz"><button class="tb" data-act="zp:${k}" aria-label="Zeitraum zurück">‹</button><span class="zm">${scSpanne(z.from, z.to)}</span><button class="tb" data-act="zn:${k}" aria-label="Zeitraum vor"${scShift(z, 1).from > Date.now() ? ' disabled' : ''}>›</button></div>`;
+    return `<div class="zz"><span class="zm">${window.matchMedia?.('(pointer:coarse)').matches ? 'Mit zwei Fingern zoomen' : 'Mit Strg + Mausrad zoomen'}</span></div>`;
+  }
+  // Knöpfe der Verläufe (Karte und Pop-up); true = erledigt
+  _zAct(act, get, tips, pick, draw) {
+    const [a, k, v] = act.split(':');
+    if (!/^z[hfxpnl]$/.test(a)) return false;
+    const z = get(k);
+    if (a === 'zf') { pick(z.h ? null : { from: z.from, to: z.to }, (from, to) => { Object.assign(z, { h: 0, from, to, v: null }); delete tips[k]; draw(); }); return true; }
+    if (a === 'zl') { const i = Number(v), n = Number(act.split(':')[3]); if (z.aus.has(i)) z.aus.delete(i); else if (z.aus.size < n - 1) z.aus.add(i); } else {
+      if (a === 'zh') Object.assign(z, { h: Number(v), v: null });
+      else if (a === 'zx') z.v = null;
+      else Object.assign(z, scShift(z, a === 'zn' ? 1 : -1), { v: null });
+      delete tips[k];
+    }
+    draw();
+    return true;
   }
 
   // ---------- Rendern ----------
@@ -348,10 +390,10 @@ class ServerCard extends HTMLElement {
     let body = this._values();
     const msgInGuests = c.message.position === 'guests' && c.guests.items.length;
     if (c.message.entity && !msgInGuests) body += this._message();
-    if (this._hasHistory()) body += this._section('history', this._historyTitle(), `${Number(c.history_hours) || 24} h`, () => this._historyCharts());
+    if (this._hasHistory()) body += this._section('history', this._historyTitle(), this._zLabel(this._zs('host')), () => `${this._zWahl('host', this._zs('host'))}<div>${this._historyCharts()}</div>${this._zFuss('host', this._zs('host'))}`);
     if (c.network.items.some((x) => x.entity)) body += this._section('network', c.kind === 'gateway' ? 'Internet' : 'Netzwerk', this._networkInfo(), () => this._network());
-    if (c.guests.items.length) body += this._section('guests', 'Gäste', this._guestsInfo(), () => this._guests());
-    if (this._st(c.watcher.entity)) body += this._section('watcher', scEsc(c.watcher.name || 'RAM-Wächter'), this._watcherInfo(), () => this._watcher());
+    if (c.guests.items.length) body += this._section('guests', this._wd() ? `Gäste & ${scEsc(c.watcher.name || 'RAM-Wächter')}` : 'Gäste', this._guestsInfo(), () => this._guests());
+    else if (this._st(c.watcher.entity)) body += this._section('watcher', scEsc(c.watcher.name || 'RAM-Wächter'), this._watcherInfo(), () => this._watcher());
     if (c.wifi.items.length) body += this._section('wifi', 'WLAN', this._wifiInfo(), () => this._wifi());
     if (c.devices.items.length) body += this._section('devices', 'Geräte', this._devicesInfo(), () => this._devices());
     if (c.drives.items.length) body += this._section('drives', 'Laufwerke', this._drivesInfo(), () => this._drives());
@@ -366,7 +408,7 @@ class ServerCard extends HTMLElement {
     setTimeout(() => {
       if (!this._hass) return;
       if (this._hasHistory()) this._historyCharts();
-      if (this._c.network.items.some((x) => x.entity)) this._networkChart(Number(this._c.history_hours) || 24, this._width - 28, 'net');
+      if (this._c.network.items.some((x) => x.entity)) this._networkChart();
     }, 1500);
   }
 
@@ -511,7 +553,7 @@ class ServerCard extends HTMLElement {
 
   _historyCharts() {
     const c = this._c, h = c.host;
-    const hours = Number(c.history_hours) || 24;
+    const z = this._zs('host'), Z = scCur(z, 'host', this._tips?.host);
     const w = this._width - 28;
     const r = this._ram();
     let out = '';
@@ -519,11 +561,11 @@ class ServerCard extends HTMLElement {
       const g = c.guests;
       const gids = g.items.map((x) => `sensor.${x.key}${g.suffixes.ram_percent}`);
       const ids = [h.cpu_entity, h.ram_used_entity, ...gids].filter(Boolean);
-      const data = this._histData('host', ids, hours);
-      if (!data) return this._lade(290);
+      const data = this._zData(z, 'host', ids);
+      if (!data) return this._lade(h.cpu_entity ? 308 : 184);
       let i = 0;
       if (h.cpu_entity) {
-        out += `<div class="ct">CPU</div>${scChart({ key: 'cpu', series: [{ name: 'CPU', color: SC_COL.blue, data: data[i++], unit: '%' }], hours, width: w, height: 100, axes: [{ min: 0, max: 100 }], values: false, legend: false, tip: this._tips?.cpu, fmt: (v) => this._fmt(v, 0) })}`;
+        out += `<div class="ct">CPU</div>${scChart({ key: 'cpu', series: [{ name: 'CPU', color: SC_COL.blue, data: data[i++], unit: '%' }], ...Z, width: w, height: 100, axes: [{ min: 0, max: 100 }], values: false, legend: false, fmt: (v) => this._fmt(v, 0) })}`;
       }
       const fu = this._gb(h.ram_used_entity) / (this._num(h.ram_used_entity) || 1);
       const used = data[i++].map(([x, y]) => [x, y * fu]);
@@ -533,11 +575,11 @@ class ServerCard extends HTMLElement {
       });
       // Rest = belegt − Summe Gäste, über gemeinsame Zeitfenster gerechnet
       const rest = { name: 'Host/Rest', color: SC_COL.rest, unit: 'GB', stack: true, data: used, minus: guests.length };
-      out += `<div class="ct">RAM je Gast</div>${scChart({ key: 'ram', series: [...guests, rest], hours, width: w, height: 160, axes: [{ min: 0, max: Number(h.ram_chart_max) || Math.ceil(r.tot / 4) * 4, ref: r.tot }], values: false, legend: false, tip: this._tips?.ram, fmt: (v) => this._g1(v) })}`;
+      out += `<div class="ct">RAM je Gast</div>${scChart({ key: 'ram', series: [...guests, rest], ...Z, width: w, height: 160, axes: [{ min: 0, max: Number(h.ram_chart_max) || Math.ceil(r.tot / 4) * 4, ref: r.tot }], values: false, legend: false, fmt: (v) => this._g1(v) })}`;
     } else if (this._hasValues()) {
       const ids = [h.cpu_entity, h.ram_percent_entity || h.ram_used_entity].filter(Boolean);
-      const data = this._histData('host', ids, hours);
-      if (!data) return this._lade(160);
+      const data = this._zData(z, 'host', ids);
+      if (!data) return this._lade(186);
       const series = [];
       let i = 0;
       if (h.cpu_entity) series.push({ name: 'CPU', color: SC_COL.blue, data: data[i++], unit: '%' });
@@ -546,20 +588,20 @@ class ServerCard extends HTMLElement {
         const f = this._gb(h.ram_used_entity) / (this._num(h.ram_used_entity) || 1);
         series.push({ name: 'RAM', color: SC_COL.ram, unit: '%', data: data[i++].map(([x, y]) => [x, y * f / r.tot * 100]) });
       }
-      out += `<div class="ct">CPU & RAM</div>${scChart({ key: 'host', series, hours, width: w, height: 140, axes: [{ min: 0, max: 100 }], values: false, tip: this._tips?.host, fmt: (v) => this._fmt(v, 0) })}`;
+      out += `<div class="ct">CPU & RAM</div>${scChart({ key: 'host', series, ...Z, width: w, height: 140, axes: [{ min: 0, max: 100 }], values: false, fmt: (v) => this._fmt(v, 0) })}`;
     }
     if (h.temperature_entity) {
-      const td = this._histData('temp', [h.temperature_entity], hours);
-      out += `<div class="ct">Temperatur</div>${td ? scChart({ key: 'temp', series: [{ name: 'Temperatur', color: SC_COL.temp, data: td[0], unit: '°C' }], hours, width: w, height: 100, axes: [{ auto: true }], values: false, legend: false, tip: this._tips?.temp, fmt: (v) => this._g1(v) }) : this._lade(120)}`;
+      const td = this._zData(z, 'temp', [h.temperature_entity]);
+      out += `<div class="ct">Temperatur</div>${td ? scChart({ key: 'temp', series: [{ name: 'Temperatur', color: SC_COL.temp, data: td[0], unit: '°C' }], ...Z, width: w, height: 100, axes: [{ auto: true }], values: false, legend: false, fmt: (v) => this._g1(v) }) : this._lade(120)}`;
     }
     return out;
   }
 
-  _message(rechts) {
+  _message() {
     const s = this._st(this._c.message.entity);
     if (!s) return '';
     const mz = new Date(s.last_changed).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    return `<div class="meld tap${rechts ? ' rechts' : ''}" data-act="message">${this._icon('mdi:text-box-outline', null, 14, ';vertical-align:-2px;margin-right:4px')}${mz} · ${scEsc(s.state)}</div>`;
+    return `<div class="meld tap" data-act="message">${this._icon('mdi:text-box-outline', null, 14, ';vertical-align:-2px;margin-right:4px')}${mz} · ${scEsc(s.state)}</div>`;
   }
 
   _rate(v) {
@@ -582,7 +624,7 @@ class ServerCard extends HTMLElement {
   }
 
   _network() {
-    const c = this._c, n = c.network;
+    const n = this._c.network;
     const ids = n.items.map((x) => x.entity).filter(Boolean);
     const mini = this._histData('mini', ids, Number(n.mini_hours) || 1, 60);
     // gemeinsamer Maßstab, damit die Kurven vergleichbar sind
@@ -598,22 +640,21 @@ class ServerCard extends HTMLElement {
       rows += `<div class="nz"><span class="nm">${scName(it, this._st(it.entity)?.attributes?.friendly_name || it.entity)}</span>
         <div class="spark">${scSpark(d, col, Number(n.mini_hours) || 1, smax)}</div><span class="r nw">${isNaN(v) ? '–' : this._rate(v)}</span></div>`;
     });
-    return `<div class="klein dim">Live · Minikurve ${Number(n.mini_hours) || 1} h</div>${rows}${this._networkChart(Number(c.history_hours) || 24, this._width - 28, 'net')}`;
+    return `<div class="klein dim">Live · Minikurve ${Number(n.mini_hours) || 1} h</div>${rows}${this._networkChart()}`;
   }
 
-  _networkChart(hours, width, key) {
-    const n = this._c.network;
+  _networkChart() {
+    const n = this._c.network, z = this._zs('net');
     const items = n.items.filter((x) => x.entity);
     const ids = items.map((x) => x.entity);
-    const data = this._histData(key, ids, hours);
-    if (!data) return this._lade(180);
+    const data = this._zData(z, 'net', ids);
     const dual = n.dual_axis && items.length === 2;
-    const series = items.map((it, i) => {
+    const series = !data ? [] : items.map((it, i) => {
       const f = this._rateFactor(it.entity);
       return { name: it.name || it.entity, color: this._netColor(it, i), axis: dual ? i : 0, unit: n.unit, data: data[i].map(([x, y]) => [x, y * f]) };
     });
-    const link = `<div class="link tap" data-act="hist:${scEsc(ids.join(','))}">Verlauf in Home Assistant öffnen ›</div>`;
-    return `<div class="chart">${scChart({ key, series, hours, width, height: 150, axes: dual ? [{ min: 0 }, { min: 0 }] : [{ min: 0 }], values: false, tip: this._tips?.[key], fmt: (v) => this._g1(v) })}${key === 'net' ? link : ''}</div>`;
+    return `<div class="chart">${this._zWahl('net', z)}<div>${data ? scChart({ key: 'net', series, ...scCur(z, 'net', this._tips?.net), width: this._width - 28, height: 150, axes: dual ? [{ min: 0 }, { min: 0 }] : [{ min: 0 }], values: false, fmt: (v) => this._g1(v) }) : this._lade(180)}</div>${this._zFuss('net', z)}
+      <div class="link tap" data-act="hist:net:${scEsc(ids.join(','))}">Verlauf in Home Assistant öffnen ›</div></div>`;
   }
 
   _section(sec, title, info, body) {
@@ -624,54 +665,75 @@ class ServerCard extends HTMLElement {
   _warnI() { return this._icon('mdi:alert', 'var(--gelb)', 16, ';vertical-align:-3px;margin-right:4px'); }
 
   _guestsInfo() {
-    const g = this._c.guests;
+    const g = this._c.guests, wd = this._wd();
+    if (wd?.tot) return '<span class="rot">Wächter meldet sich nicht</span>';
+    if (wd && wd.off.length + wd.sperr.length) return this._watcherInfo();
     const an = g.items.filter((x) => this._running(x));
     const w = an.some((x) => this._n0(`sensor.${x.key}${g.suffixes.cpu}`) >= this._c.thresholds.guest_cpu_warn);
     return `${w ? this._warnI() : ''}${an.length} / ${g.items.length} laufen`;
   }
 
+  // Stufen des Wächters den Gästen zuordnen: eigene Angabe, Nummer oder gleicher Name (ohne Zusatz in Klammern)
+  _stages(wd) {
+    const norm = (t) => String(t || '').toLowerCase().replace(/\(.*?\)/g, '').replace(/[^a-z0-9äöüß]/g, '');
+    const map = new Map(), rest = [], items = this._c.guests.items;
+    (wd?.st || []).forEach((x, i) => {
+      const e = { ...x, nr: i + 1 };
+      let k = items.findIndex((g) => g.stage === x.name);
+      if (k < 0 && x.id !== undefined) k = items.findIndex((g) => !g.stage && String(g.id) === String(x.id));
+      if (k < 0) k = items.findIndex((g) => !g.stage && [g.name, g.short, g.key].some((n) => n && norm(n) === norm(x.name)));
+      if (k < 0 || map.has(k)) rest.push(e); else map.set(k, e);
+    });
+    return { map, rest };
+  }
+
   _guests() {
-    const c = this._c, g = c.guests, t = c.thresholds;
-    const r = this._ram();
-    const tot = isNaN(r.tot) ? 0 : r.tot;
+    const c = this._c, g = c.guests, t = c.thresholds, wd = this._wd(), { map, rest } = this._stages(wd);
+    const r = this._ram(), tot = isNaN(r.tot) ? 0 : r.tot;
+    const all = g.items.map((x, i) => ({ x, i, c: this._guestColor(x, i), an: this._running(x), ...this._guestRam(x), st: map.get(i) }));
+    const an = all.filter((x) => x.an), host = isNaN(r.used) ? NaN : Math.max(r.used - an.reduce((a, x) => a + x.used, 0), 0);
+    const pause = (x) => x && (x.status === 'gestoppt' || x.status === 'gesperrt');
     let top = '';
     if (tot) {
-      const an = g.items.map((x, i) => ({ x, i })).filter(({ x }) => this._running(x)).map(({ x, i }) => ({ c: this._guestColor(x, i), mx: this._guestRam(x).mx }));
-      const reserve = Number(g.reserve) || 0;
-      const summe = an.reduce((s, x) => s + x.mx, 0) + reserve;
-      const skala = Math.max(summe, tot) * 1.03;
-      const w = (x) => x / skala * 100;
-      const ueber = summe - tot;
-      const segs = an.map((x) => `<div style="width:${w(x.mx)}%;background:${scInk(x.c)}"></div>`).join('') + (reserve ? `<div style="width:${w(reserve)}%;background:${SC_COL.rest}"></div>` : '');
-      const zone = ueber > 0 ? `<div class="ueber" style="left:${w(tot)}%"></div>` : '';
-      top = `<div class="klein dim">Maximalbelegung der laufenden Gäste</div>
-        <div class="maxbar">${segs}${zone}<div class="linie" style="left:${w(tot)}%"></div></div>
-        ${c.message.entity && c.message.position === 'guests'
-    ? `<div class="sumz"><span class="klein nw" style="opacity:.8">Max ${this._fmt(summe)} / ${this._g1(tot)} GB · ${ueber > 0 ? `<span class="rot">überbucht ${this._fmt(ueber)} GB</span>` : `Puffer ${this._fmt(-ueber)} GB`}</span>${this._message(true)}</div>`
-    : `<div class="klein" style="opacity:.8;margin:4px 0 8px">Summe max ${this._fmt(summe)} GB · RAM ${this._g1(tot)} GB · ${ueber > 0 ? `<span class="rot">überbucht um ${this._fmt(ueber)} GB</span>` : `Puffer ${this._fmt(-ueber)} GB`}</div>`}`;
+      const reserve = Number(g.reserve) || 0, summe = an.reduce((a, x) => a + x.mx, 0) + reserve, ueber = summe - tot;
+      const skala = Math.max(summe, tot) * 1.03, w = (x) => x / skala * 100;
+      const balken = (key, extra, zone) => `<div class="maxbar">${an.map((x) => `<div style="width:${w(x[key])}%;background:${scInk(x.c)}"></div>`).join('')}<div style="width:${w(extra)}%;background:${SC_COL.rest}"></div>${zone > 0 ? `<div class="ueber" style="left:${w(tot)}%;width:${w(zone)}%"></div>` : ''}<div class="linie" style="left:${w(tot)}%"></div></div>`;
+      const luft = wd && !wd.tot ? wd.frei - wd.min : NaN;
+      if (!isNaN(r.used)) {
+        top += `<div class="mz"><span class="dim">Jetzt genutzt</span><span>${this._fmt(r.used)} GB · ${isNaN(luft) ? `${this._fmt(r.free)} GB frei` : luft > 0 ? `noch <b>${this._fmt(luft)} GB</b> bis zum Stopp` : '<span class="rot">unter der Stopp-Grenze</span>'}</span></div>${balken('used', host, 0)}`;
+      }
+      top += `<div class="mz"><span class="dim">Wenn alle ihr Limit nutzen</span><span>${this._fmt(summe)} GB · ${ueber > 0 ? `<span class="rot">${this._fmt(ueber)} GB überbucht</span>` : `${this._fmt(-ueber)} GB Puffer`}</span></div>${balken('mx', reserve, ueber)}`;
     }
-    const head = '<div class="gz kopfz"><span></span><span></span><span class="c">CPU</span><span class="c">RAM</span><span class="r">GB</span><span class="r">seit</span></div>';
-    const bar = (wd, col) => `<div class="mb"><div style="width:${Math.min(Math.max(wd, 0), 100)}%;background:${scInk(col)}"></div></div>`;
-    const rows = g.items.map((x, i) => {
-      const col = this._guestColor(x, i);
-      const an = this._running(x);
-      const gr = this._guestRam(x);
-      const cpu = this._n0(`sensor.${x.key}${g.suffixes.cpu}`);
-      const up = this._hours(`sensor.${x.key}${g.suffixes.uptime}`);
-      const label = `<span class="nm">${x.id !== undefined && x.id !== '' ? `<span class="dim">${scEsc(x.id)}</span> ` : ''}${scName(x, x.key)}</span>`;
-      const rest = an
-        ? `${bar(cpu, cpu >= t.guest_cpu_warn ? SC_COL.red : SC_COL.grey)}${bar(gr.p, col)}<span class="r nw" style="${gr.p >= t.guest_ram_crit ? 'color:var(--rot);font-weight:600' : ''}">${this._fmt(gr.used)}/${this._g1(gr.mx)}</span><span class="r dim">${this._dauer(up, true)}</span>`
-        : '<span class="c" style="grid-column:span 3">aus</span><span class="r">–</span>';
-      return `<div class="gz tap" data-act="guest:${i}" style="${an ? '' : 'opacity:.45'}"><span class="farbe" style="background:${scInk(col)}"></span>${label}${rest}</div>`;
+    const skala = Math.max(...an.map((x) => x.mx), host || 0, 1);
+    const nr = (x) => (wd ? `<span class="${x ? `wdn${pause(x) ? ' an' : ''}` : ''}">${x ? x.nr : ''}</span>` : '');
+    const bar = (pct, col, blass = 0) => `<div class="mb${blass ? ' offen' : ''}">${blass ? `<i style="width:${Math.min(blass, 100)}%;background:${scInk(col)}"></i>` : ''}<div style="width:${Math.min(Math.max(pct, 0), 100)}%;background:${scInk(col)}"></div></div>`;
+    const kl = wd ? 'gz' : 'gz ohne';
+    const warum = (x) => (x.status === 'gesperrt' ? '<span class="rot">zweimal gestoppt, startet morgen</span>' : `<span class="gelb">pausiert${x.seit ? ` seit ${new Date(x.seit).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })}` : ''}${Number(x.ab_gb) ? ` · startet ab ${this._g1(Number(x.ab_gb))} GB frei` : ''}</span>`);
+    const head = `<div class="${kl} kopfz">${wd ? '<span></span>' : ''}<span></span><span></span><span>CPU</span><span>RAM</span><span class="r">GB</span><span class="r">frei</span></div>`;
+    const rows = all.filter((x) => x.an || pause(x.st)).map((x) => {
+      const cpu = this._n0(`sensor.${x.x.key}${g.suffixes.cpu}`), crit = x.p >= t.guest_ram_crit;
+      const label = `<span class="nm">${scName(x.x, x.x.key)}${x.x.id !== undefined && x.x.id !== '' ? ` <span class="gid">${scEsc(x.x.id)}</span>` : ''}</span>`;
+      return `<div class="${kl} tap" data-act="guest:${x.i}" role="button" tabindex="0">${nr(x.an && pause(x.st) ? { ...x.st, status: 'laeuft' } : x.st)}<span class="farbe" style="background:${scInk(x.c)}"></span>${label}${x.an
+        ? `${bar(cpu, cpu >= t.guest_cpu_warn ? SC_COL.red : SC_COL.grey)}${bar(x.used / skala * 100, x.c, x.mx / skala * 100)}<span class="r nw"${crit ? ' style="color:var(--rot);font-weight:600"' : ''}>${this._fmt(x.used)}/${this._g1(x.mx)}</span><span class="r nw ${crit ? 'rot' : x.p >= t.guest_ram_warn ? 'gelb' : 'dim'}">${this._fmt(Math.max(x.mx - x.used, 0))}</span>`
+        : `<span class="r" style="grid-column:span 4">${warum(x.st)}</span>`}</div>`;
     }).join('');
-    const fuss = g.footer ? `<div class="klein dim" style="margin-top:6px">${scEsc(g.footer)}</div>` : '';
-    return top + head + rows + fuss;
+    const hz = isNaN(host) || !an.length ? '' : `<div class="${kl}">${wd ? '<span></span>' : ''}<span class="farbe" style="background:${SC_COL.rest}"></span><span class="nm dim">Host / Rest</span><span></span>${bar(host / skala * 100, SC_COL.rest)}<span class="r nw">${this._fmt(host)}</span><span></span></div>`;
+    // Stufen ohne passenden Gast nicht verschlucken
+    const T = { laeuft: 'läuft', aus: 'von Hand aus' };
+    const lose = rest.map((x) => `<div class="${kl}">${nr(x)}<span></span><span class="nm">${scEsc(x.name)}</span><span class="r dim" style="grid-column:span 4">${pause(x) ? warum(x) : T[x.status] || scEsc(x.status)}</span></div>`).join('');
+    const aus = all.filter((x) => !x.an && !pause(x.st));
+    const ausz = aus.length ? `<div class="ausz"><span class="dim">Aus:</span>${aus.map((x) => `<button class="tap" data-act="guest:${x.i}">${scEsc(scPlain(x.x.short) || x.x.name || x.x.key)}</button>`).join('')}</div>` : '';
+    const alt = wd ? (wd.age === null ? 'noch nie geprüft' : `geprüft ${wd.age < 1.5 ? 'gerade eben' : `vor ${Math.round(wd.age)} min`}`) : '';
+    const info = wd ? `<div class="sumz"><span class="klein dim"><span class="wdn">1</span> stoppt zuerst, unter ${this._fmt(wd.min)} GB frei</span><span class="klein dim r">${alt}</span></div>` : '';
+    const msg = c.message.entity && c.message.position === 'guests' ? this._message() : '';
+    return `${top}${head}${rows}${hz}${lose}${ausz}${info}${msg}${g.footer ? `<div class="klein dim" style="margin-top:6px">${scEsc(g.footer)}</div>` : ''}`;
   }
 
   // ---------- RAM-Wächter ----------
   // Sensor mit Attributen: geprueft, frei_gb, schwelle_gb, version, stufen: [{ name, ab_gb, status: laeuft|gestoppt|gesperrt|aus, seit }]
   _wd() {
     const s = this._st(this._c.watcher.entity), a = s?.attributes || {};
+    if (!s) return null;
     const st = Array.isArray(a.stufen) ? a.stufen : [];
     const age = a.geprueft ? (Date.now() - new Date(a.geprueft)) / 60000 : null;
     return { a, st, age, tot: age === null || age > 5, off: st.filter((x) => x.status === 'gestoppt'), sperr: st.filter((x) => x.status === 'gesperrt'), frei: Number(a.frei_gb) || 0, min: Number(a.schwelle_gb) || 0 };
@@ -771,7 +833,7 @@ class ServerCard extends HTMLElement {
     this._bound = true;
     const root = this.shadowRoot;
     this._tips = {};
-    scBindCharts(root, this._tips, () => { this._html = ''; this._render(); });
+    scBindCharts(root, { z: (k) => this._zs(k), tips: this._tips, draw: () => this._neu() });
     let timer = null, held = false, mv = null;
     root.addEventListener('pointerdown', (e) => {
       const el = e.target.closest('.chip') ? null : e.target.closest('[data-hold]');
@@ -823,13 +885,18 @@ class ServerCard extends HTMLElement {
     const [k, v] = [a.split(':')[0], a.slice(a.indexOf(':') + 1)];
     if (k === 'toggle') this._toggle(v);
     else if (k === 'more') this._more(v);
-    else if (k === 'hist') this._openHistory(v);
+    else if (this._zAct(a, (x) => this._zs(x), this._tips, (cur, done) => this._pick(cur, done), () => this._neu())) return;
+    else if (k === 'hist') { const [x, y] = scSicht(this._zs('net')); this._openHistory(v.slice(4), 0, x, y); }
     else if (k === 'guest') this._dlgGuest(+v);
     else if (k === 'message') this._dlgMessage();
     else if (k === 'fan') this._dlgFan();
     else if (k === 'power') this._dlgPower();
     else if (k === 'drive') this._dlgDrive(v);
   }
+
+  _neu() { this._html = ''; this._render(); }
+  // Kalender für den freien Zeitraum direkt über der Karte
+  _pick(cur, done) { this._dialog({ title: '', nur: true, render: () => '', act: () => {} }).pick(cur, done); }
 
   _dialog(spec) {
     if (this._dlg) this._dlg.close();
@@ -961,39 +1028,45 @@ class ServerCard extends HTMLElement {
       sel.map((d, i) => ({ id: d.temperature_entity, name: d.name || d.temperature_entity, color: SC_PALETTE[i % SC_PALETTE.length], unit: '°C' })), false);
   }
 
-  // Verlauf mit Zeitauswahl wie bei Room Climate Card: Frei, 7 T, 3 T, 24 h, 6 h
+  // Verlauf im Pop-up: gleiche Zeitauswahl und gleicher Zoom wie in der Karte
   _chartDialog(title, defs, dual) {
-    let R = { h: Number(this._c.history_hours) || 24 };
-    const ids = defs.map((d) => d.id), lang = 'de-DE';
-    const two = { day: '2-digit', month: '2-digit' };
-    const text = () => {
-      const f = (t, o) => new Date(t).toLocaleString(lang, o);
-      if (!scFull(R.from, R.to)) return `${f(R.from, { ...two, year: '2-digit', hour: '2-digit', minute: '2-digit' })} bis ${f(R.to, { ...two, year: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
-      const a = new Date(R.from).toLocaleDateString(lang, { ...two, year: 'numeric' }), b = new Date(R.to).toLocaleDateString(lang, { ...two, year: 'numeric' });
-      return a === b ? a : `${a} bis ${b}`;
-    };
+    const z = scZ(Number(this._c.history_hours) || 24), ids = defs.map((d) => d.id);
     this._dialog({
-      title,
+      title, z,
       render: (dlg) => {
-        const to = R.h ? undefined : Math.min(R.to, Date.now()), hours = R.h || (to - R.from) / 3600000;
-        const data = this._histData(`dlg:${ids.join()}:${R.h || `${R.from}-${R.to}`}`, ids, R.h || `${R.from}-${R.to}`, 300, R.from, to);
-        const w = Math.max(dlg.width(), 240);
-        const chips = `<button class="pc tap${R.h ? '' : ' an'}" data-act="free">Frei</button>${[[720, '1 Monat'], [168, '7 Tage'], [24, '1 Tag'], [1, '1 Std.']].map(([h, t]) => `<button class="pc tap${h === R.h ? ' an' : ''}" data-act="h:${h}">${t}</button>`).join('')}`;
+        const data = this._zData(z, `dlg:${ids.join()}`, ids);
         const leer = data && !data.some((x) => x.length);
         const chart = !data ? '<div class="cb leer">Verlauf wird geladen …</div>' : leer ? '<div class="cb leer">Keine Verlaufsdaten in diesem Zeitraum.</div>'
-          : `<div class="cb">${scChart({ key: 'dlg', series: defs.map((d, i) => ({ ...d, axis: dual ? i : 0, data: data[i] })), hours, end: to, width: w, height: 210, axes: dual ? [{ auto: true }, { auto: true }] : [{ auto: true }], tip: dlg.tips.dlg, fmt: (x) => this._g1(x) })}</div>`;
-        const nav = R.h ? '' : `<div class="tip-n"><button class="tb" data-act="prev" aria-label="Zeitraum zurück">‹</button><span>${text()}</span><button class="tb" data-act="next" aria-label="Zeitraum vor"${scShift(R, 1).from > Date.now() ? ' disabled' : ''}>›</button></div>`;
-        return `<div class="pz">${chips}</div>${nav || '<div class="tip-n"></div>'}${chart}<button class="mi tap" data-act="hist">Verlauf in Home Assistant öffnen</button>`;
+          : `<div class="cb">${scChart({ key: 'dlg', series: defs.map((d, i) => ({ ...d, axis: dual ? i : 0, data: data[i] })), ...scCur(z, 'dlg', dlg.tips.dlg), width: Math.max(dlg.width(), 240), height: 210, axes: dual ? [{ auto: true }, { auto: true }] : [{ auto: true }], fmt: (x) => this._g1(x) })}</div>`;
+        return `${this._zWahl('dlg', z)}${chart}${this._zFuss('dlg', z)}<button class="mi tap" data-act="hist">Verlauf in Home Assistant öffnen</button>`;
       },
       act: (a, dlg) => {
-        delete dlg.tips.dlg;
-        if (a.startsWith('h:')) { R = { h: +a.slice(2) }; dlg.update(); }
-        else if (a === 'free') dlg.pick(R.h ? null : R, (from, to) => { R = { from, to }; dlg.update(); });
-        else if (a === 'prev' || a === 'next') { R = scShift(R, a === 'next' ? 1 : -1); dlg.update(); }
-        else if (a === 'hist') this._openHistory(ids.join(','), R.h, R.from, R.h ? undefined : Math.min(R.to, Date.now()));
+        if (this._zAct(a, () => z, dlg.tips, (cur, done) => dlg.pick(cur, done), () => dlg.update())) return;
+        if (a === 'hist') { const [x, y] = scSicht(z); this._openHistory(ids.join(','), 0, x, y); }
       },
     });
   }
+}
+
+// ---------- Zeitraum und Zoom ----------
+// z: h = Stunden bis jetzt (0 = frei, dann from/to), v = Ausschnitt [von, bis] oder null, aus = ausgeblendete Linien
+const SC_MIN = 900000; // kleinster Ausschnitt 15 Minuten
+const scZ = (h) => ({ h, from: 0, to: 0, v: null, aus: new Set(), ruhe: true });
+const scVoll = (z) => { const n = Math.floor(Date.now() / 5000) * 5000; return z.h ? [n - z.h * 3600000, n] : [z.from, Math.max(Math.min(z.to, n), z.from + 60000)]; };
+const scSicht = (z) => z.v || scVoll(z);
+// Zeitfenster und Anzeige für scChart; tip = { ch, t } gilt als Linie in allen Diagrammen der Gruppe
+const scCur = (z, k, tip) => { const [a, b] = scSicht(z); return { z: k, from: a, end: b, aus: z.aus, tip }; };
+function scSpanne(a, b) {
+  const x = new Date(a), y = new Date(b), d = (t) => t.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }), u = (t) => t.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+  if (scFull(a, b)) return d(x) === d(y) ? d(x) : `${d(x)} – ${d(y)}`;
+  return d(x) === d(y) ? `${d(x)} ${u(x)} – ${u(y)}` : `${d(x)} ${u(x)} – ${d(y)} ${u(y)}`;
+}
+function scZoom(z, a, n) {
+  const [v0, v1] = scVoll(z), N = v1 - v0;
+  n = Math.max(Math.min(SC_MIN, N), n);
+  if (n >= N * 0.97) { z.v = null; return; }
+  a = Math.round(Math.max(v0, Math.min(v1 - n, a)) / 1000) * 1000;
+  z.v = [a, a + Math.round(n / 1000) * 1000];
 }
 
 // ---------- Diagramme ----------
@@ -1031,15 +1104,16 @@ function scSpark(data, color, hours, max) {
 
 // Diagramm als SVG; Reihen mit stack: true werden als gestapelte Flächen gezeichnet.
 // Eine Reihe mit minus: n zeigt den Rest (eigener Wert − Summe der n Reihen davor).
-function scChart({ key = 'c', series, hours, width, height, axes, fmt, values = true, legend = true, tip = null, end = Date.now() }) {
+function scChart({ key = 'c', series, hours, width, height, axes, fmt, values = true, legend = true, tip = null, z = '', from, end = Date.now(), aus = new Set() }) {
   const W = Math.max(Math.round(width), 200), H = height;
   const dual = axes.length > 1;
   const pl = 30, pr = dual ? 34 : 12, pt = 6, pb = 20;
-  const start = end - hours * 3600000;
+  const start = from ?? end - hours * 3600000;
   const n = Math.max(Math.min(Math.round((W - pl - pr) / 3), 160), 20);
   const step = (end - start) / n;
   const times = Array.from({ length: n }, (_, b) => start + (b + 0.5) * step);
-  const vals = series.map((s) => scBucket(s.data || [], start, end, n).map((p) => p[1]));
+  const weg = (si) => legend && aus.has(si);
+  const vals = series.map((s, si) => (weg(si) ? new Array(n).fill(null) : scBucket(s.data || [], start, end, n).map((p) => p[1])));
   series.forEach((s, si) => {
     if (!s.minus) return;
     vals[si] = vals[si].map((v, b) => {
@@ -1105,57 +1179,128 @@ function scChart({ key = 'c', series, hours, width, height, axes, fmt, values = 
       d += `${pen ? 'L' : 'M'}${X(times[b]).toFixed(1)},${Y(y, ai).toFixed(1)}`;
       pen = true;
     });
-    lines += `<path d="${d}" fill="none" style="stroke:${scInk(s.color)}" stroke-width="2" stroke-linejoin="round"/>`;
+    lines += `<path d="${d}" fill="none" style="stroke:${scInk(s.color)}" stroke-width="1.3" stroke-linejoin="round"/>`;
   });
   if (ax[0].ref) g += `<line x1="${pl}" x2="${W - pr}" y1="${Y(ax[0].ref, 0)}" y2="${Y(ax[0].ref, 0)}" class="ref"/>`;
   // Werte an der angetippten Stelle
   let tipHtml = '', tipLine = '';
-  if (tip !== null && tip !== undefined && tip >= 0 && tip < n) {
-    const x = X(times[tip]);
+  const ti = tip ? Math.floor((tip.t - start) / step) : -1;
+  if (ti >= 0 && ti < n) {
+    const x = X(times[ti]);
     tipLine = `<line x1="${x}" x2="${x}" y1="${pt}" y2="${H - pb}" class="tl"/>`;
-    const d = new Date(times[tip]);
-    const zeit = hours > 24 ? d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
-    let rows = series.map((s, si) => ({ s, v: vals[si][tip] })).filter((r) => r.v !== null && !isNaN(r.v) && (!r.s.stack || r.v >= 0.05));
+  }
+  if (tipLine && tip.ch === key) {
+    const x = X(times[ti]), d = new Date(times[ti]);
+    const zeit = end - start > 86400000 || Date.now() - d > 86400000 ? d.toLocaleString('de-DE', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+    let rows = series.map((s, si) => ({ s, v: vals[si][ti] })).filter((r) => r.v !== null && !isNaN(r.v) && (!r.s.stack || r.v >= 0.05));
     if (series.some((s) => s.stack)) rows.sort((a, b) => b.v - a.v);
     let sum = '';
-    if (series.some((s) => s.stack)) sum = `<div class="tz"><span>Summe</span><b>${fmt(cum[tip])}${series[0].unit ? ` ${scEsc(series[0].unit)}` : ''}</b></div>`;
+    if (series.some((s) => s.stack)) sum = `<div class="tz"><span>Summe</span><b>${fmt(cum[ti])}${series[0].unit ? ` ${scEsc(series[0].unit)}` : ''}</b></div>`;
     rows = rows.map((r) => `<div class="tz"><span><i style="background:${scInk(r.s.color)}"></i>${scEsc(r.s.name)}</span><b>${fmt(r.v)}${r.s.unit ? ` ${scEsc(r.s.unit)}` : ''}</b></div>`).join('');
     const pos = x > W / 2 ? `right:${W - x + 8}px` : `left:${x + 8}px`;
     tipHtml = `<div class="tip" style="${pos}"><div class="tt">${zeit}</div>${rows}${sum}</div>`;
   }
   const leg = legend ? `<div class="legende">${series.map((s, si) => {
     const last = vals[si].filter((v) => v !== null).pop();
-    return `<span class="lg"><i style="background:${scInk(s.color)}"></i>${scEsc(s.name)}${values && last !== undefined ? `: <b>${fmt(last)}${s.unit ? ` ${scEsc(s.unit)}` : ''}</b>` : ''}</span>`;
+    const txt = `<i style="background:${scInk(s.color)}"></i>${scEsc(s.name)}${values && last !== undefined ? `: <b>${fmt(last)}${s.unit ? ` ${scEsc(s.unit)}` : ''}</b>` : ''}`;
+    return series.length > 1 && z ? `<button class="lg tap${weg(si) ? ' weg' : ''}" data-act="zl:${z}:${si}:${series.length}" aria-pressed="${!weg(si)}">${txt}</button>` : `<span class="lg">${txt}</span>`;
   }).join('')}</div>` : '';
-  return `<div class="chwrap" data-ch="${scEsc(key)}" data-pl="${pl}" data-pr="${pr}" data-w="${W}" data-n="${n}"><svg class="ch" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}${areas}${lines}${tipLine}</svg>${tipHtml}</div>${leg}`;
+  return `<div class="chwrap" data-ch="${scEsc(key)}" data-z="${z}" data-a="${start}" data-b="${end}" data-pl="${pl}" data-pr="${pr}" data-w="${W}" data-n="${n}"><svg class="ch" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">${g}${areas}${lines}${tipLine}</svg>${tipHtml}</div>${leg}`;
 }
 
-// Tippen/Ziehen im Diagramm zeigt die Werte an dieser Stelle; Tipp außerhalb blendet sie aus
-function scBindCharts(root, tips, rerender) {
-  let drag = false;
-  const set = (e) => {
-    const wrap = e.target.closest?.('.chwrap');
-    if (!wrap) return false;
-    const svg = wrap.querySelector('svg');
-    const r = svg.getBoundingClientRect();
-    const pl = +wrap.dataset.pl, pr = +wrap.dataset.pr, w = +wrap.dataset.w, n = +wrap.dataset.n;
-    const x = (e.clientX - r.left) * (w / (r.width || w));
-    const idx = Math.max(0, Math.min(n - 1, Math.floor((x - pl) / (w - pl - pr) * n)));
-    if (tips[wrap.dataset.ch] !== idx) {
-      Object.keys(tips).forEach((k) => { if (k !== wrap.dataset.ch) delete tips[k]; });
-      tips[wrap.dataset.ch] = idx;
-      rerender();
-    }
-    return true;
+// Tippen/Ziehen zeigt die Werte an dieser Stelle, zwei Finger bzw. Strg + Mausrad zoomen, der Slider verschiebt den Ausschnitt.
+// c: { z(k) = Zeitraum der Gruppe, tips, draw() }
+function scBindCharts(root, c) {
+  const F = new Map(), tips = c.tips;
+  let pz = null, drag = null, sl = null;
+  const wrapOf = (e) => e.target.closest?.('.chwrap');
+  // Anteil 0–1 innerhalb der Zeichenfläche
+  const anteil = (w, x) => {
+    const r = w.querySelector('svg').getBoundingClientRect(), W = +w.dataset.w, pl = +w.dataset.pl;
+    return Math.max(0, Math.min(1, ((x - r.left) * W / (r.width || W) - pl) / (W - pl - w.dataset.pr)));
   };
+  const zoom = (k, a, n) => {
+    const z = c.z(k);
+    scZoom(z, a, n);
+    delete tips[k];
+    z.ruhe = false; // feinere Werte erst laden, wenn der Ausschnitt steht
+    clearTimeout(z.tm);
+    z.tm = setTimeout(() => { z.ruhe = true; c.draw(); }, 250);
+    c.draw();
+  };
+  const zeig = (w, x) => {
+    const { z, ch } = w.dataset, a = +w.dataset.a, b = +w.dataset.b, n = +w.dataset.n;
+    const i = Math.min(n - 1, Math.floor(anteil(w, x) * n)), t = a + (i + 0.5) * (b - a) / n;
+    if (tips[z]?.ch === ch && tips[z].t === t) return;
+    Object.keys(tips).forEach((k) => delete tips[k]);
+    tips[z] = { ch, t };
+    c.draw();
+  };
+  const weg = () => { if (Object.keys(tips).length) { Object.keys(tips).forEach((k) => delete tips[k]); c.draw(); } };
+  const schieb = (k, a) => { const v = c.z(k).v; if (v) zoom(k, a, v[1] - v[0]); };
   root.addEventListener('pointerdown', (e) => {
-    if (set(e)) { drag = true; return; }
-    if (Object.keys(tips).length) { Object.keys(tips).forEach((k) => delete tips[k]); rerender(); }
+    const s = e.target.closest?.('.zsl'), w = wrapOf(e);
+    if (s && e.button === 0) {
+      const z = c.z(s.dataset.z), V = scVoll(z), r = s.getBoundingClientRect(), t = s.firstElementChild.getBoundingClientRect(), n = z.v[1] - z.v[0];
+      sl = { k: s.dataset.z, id: e.pointerId, x: e.clientX, a: z.v[0], f: (V[1] - V[0] - n) / Math.max(1, r.width - t.width), moved: false };
+      // neben den Griff getippt: springt beim Loslassen dorthin, Scrollen verstellt so nichts
+      if (e.clientX < t.left || e.clientX > t.right) sl.ziel = V[0] + (e.clientX - r.left - t.width / 2) * sl.f;
+      try { s.setPointerCapture(e.pointerId); } catch (x) { /* ohne Fang weiter */ }
+      return;
+    }
+    if (!w) { weg(); return; }
+    if (e.pointerType === 'touch') {
+      F.set(e.pointerId, e.clientX);
+      if (F.size === 2) {
+        const [x, y] = [...F.values()], [a, b] = scSicht(c.z(w.dataset.z));
+        drag = null;
+        pz = { w, k: w.dataset.z, n: b - a, d: Math.max(30, Math.abs(x - y)), t: a + anteil(w, (x + y) / 2) * (b - a) };
+        return;
+      }
+    }
+    drag = w;
+    zeig(w, e.clientX);
   });
-  root.addEventListener('pointermove', (e) => { if (drag || e.pointerType === 'mouse') set(e); });
-  const up = () => { drag = false; };
+  root.addEventListener('pointermove', (e) => {
+    if (sl && e.pointerId === sl.id) {
+      const d = e.clientX - sl.x;
+      if (Math.abs(d) > 4) sl.moved = true;
+      if (sl.moved) schieb(sl.k, sl.a + d * sl.f);
+      return;
+    }
+    if (F.has(e.pointerId)) F.set(e.pointerId, e.clientX);
+    if (pz) {
+      if (F.size < 2) return;
+      const [x, y] = [...F.values()], V = scVoll(c.z(pz.k));
+      const n = Math.max(Math.min(SC_MIN, V[1] - V[0]), Math.min(V[1] - V[0], pz.n * pz.d / Math.max(30, Math.abs(x - y))));
+      zoom(pz.k, pz.t - anteil(pz.w, (x + y) / 2) * n, n);
+      return;
+    }
+    const w = drag || (e.pointerType === 'mouse' && wrapOf(e));
+    if (w && w.isConnected) zeig(w, e.clientX);
+  });
+  const up = (e) => {
+    F.delete(e.pointerId);
+    if (sl && e.pointerId === sl.id) { if (e.type === 'pointerup' && !sl.moved && sl.ziel !== undefined) schieb(sl.k, sl.ziel); sl = null; }
+    if (!F.size) pz = null; // der übrige Finger liest nach dem Zoomen nichts ab
+    drag = null;
+  };
   root.addEventListener('pointerup', up);
   root.addEventListener('pointercancel', up);
+  root.addEventListener('wheel', (e) => {
+    const w = e.ctrlKey && wrapOf(e);
+    if (!w) return;
+    e.preventDefault();
+    const k = w.dataset.z, [a, b] = scSicht(c.z(k)), V = scVoll(c.z(k)), p = anteil(w, e.clientX);
+    const n = Math.max(Math.min(SC_MIN, V[1] - V[0]), Math.min(V[1] - V[0], (b - a) * Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.006)));
+    zoom(k, a + p * (b - a) - p * n, n);
+  }, { passive: false });
+  root.addEventListener('keydown', (e) => {
+    const s = e.target.closest?.('.zsl'), v = s && c.z(s.dataset.z).v;
+    if (!v || !/^Arrow(Left|Right)$/.test(e.key)) return;
+    e.preventDefault();
+    schieb(s.dataset.z, v[0] + (e.key === 'ArrowLeft' ? -1 : 1) * (v[1] - v[0]) / 4);
+  });
 }
 
 // Bereichsweises Aktualisieren ohne Neuaufbau, damit nichts flackert oder springt
@@ -1226,14 +1371,15 @@ class ServerCardDialog extends HTMLElement {
     this.shadowRoot.querySelector('.dt').textContent = this.spec.title || '';
     this.shadowRoot.querySelector('.hg').addEventListener('click', () => this.close());
     this.shadowRoot.querySelector('.zu').addEventListener('click', () => this.close());
-    this._esc = (e) => { if (e.key !== 'Escape') return; const f = this.shadowRoot.querySelector('.zf'); if (f) f.remove(); else this.close(); };
+    this._esc = (e) => { if (e.key !== 'Escape') return; const f = this.shadowRoot.querySelector('.zf'); if (f) f.remove(); if (!f || this.spec.nur) this.close(); };
     window.addEventListener('keydown', this._esc);
     this.shadowRoot.querySelector('.inhalt').addEventListener('click', (e) => {
       const el = e.target.closest('[data-act]');
       if (el) this.spec.act(el.dataset.act, this);
     });
     this.tips = {};
-    scBindCharts(this.shadowRoot, this.tips, () => { this._html = ''; this.update(); });
+    if (this.spec.nur) this.classList.add('nur');
+    if (this.spec.z) scBindCharts(this.shadowRoot, { z: () => this.spec.z, tips: this.tips, draw: () => this.update() });
     this._html = '';
     this.update();
   }
@@ -1248,6 +1394,7 @@ class ServerCardDialog extends HTMLElement {
     let a = cur ? day(cur.from) : today, b = cur ? day(cur.to) : today, half = false, side = '';
     const t = { from: cur ? [new Date(cur.from).getHours(), new Date(cur.from).getMinutes()] : [0, 0], to: cur ? [new Date(cur.to).getHours(), new Date(cur.to).getMinutes()] : [23, 59] };
     let m = new Date(new Date(b > today ? today : b).getFullYear(), new Date(b > today ? today : b).getMonth(), 1);
+    const weg = () => { el.remove(); if (this.spec.nur) this.close(); };
     el.className = 'zf';
     el.innerHTML = `<div class="zh"></div><div class="zb" role="dialog" aria-label="Zeitraum wählen"><div class="zq">${quick.map(([n], i) => `<button data-q="${i}">${n}</button>`).join('')}</div><div class="zk"></div><div class="zt"></div>
       <div class="za"><button data-x>Abbrechen</button><button class="zo">Auswählen</button></div>
@@ -1271,10 +1418,10 @@ class ServerCardDialog extends HTMLElement {
     const wheels = {};
     el.addEventListener('click', (e) => {
       const x = e.target.closest('button');
-      if (e.target.classList.contains('zh') || x?.hasAttribute('data-x')) { el.remove(); return; }
+      if (e.target.classList.contains('zh') || x?.hasAttribute('data-x')) { weg(); return; }
       if (side && !e.target.closest('.zr') && !x?.dataset.side) { side = ''; $('.zr').hidden = true; draw(); }
       if (!x) return;
-      if (x.dataset.q) { const [, f, l] = quick[Number(x.dataset.q)]; el.remove(); done(f, at(l, [23, 59])); }
+      if (x.dataset.q) { const [, f, l] = quick[Number(x.dataset.q)]; weg(); done(f, at(l, [23, 59])); }
       else if (x.dataset.mv) { m = new Date(m.getFullYear(), m.getMonth() + Number(x.dataset.mv), 1); draw(); }
       else if (x.dataset.d) {
         const d = Number(x.dataset.d);
@@ -1285,7 +1432,7 @@ class ServerCardDialog extends HTMLElement {
         $('.zr').hidden = !side; draw();
         if (side) { wheels.h(t[side][0]); wheels.m(t[side][1]); }
       } else if (x.hasAttribute('data-ok')) { side = ''; $('.zr').hidden = true; draw(); }
-      else if (x.classList.contains('zo') && ok()) { el.remove(); done(at(a, t.from), at(b, t.to)); }
+      else if (x.classList.contains('zo') && ok()) { weg(); done(at(a, t.from), at(b, t.to)); }
     });
     this.shadowRoot.appendChild(el);
     wheels.h = scWheel($('[data-w=h]'), 24, two, (n) => { if (side) { t[side][0] = n; draw(); } });
@@ -1335,17 +1482,20 @@ const SC_CSS = `
   .wz { display:grid; grid-template-columns:34px 1fr 134px; gap:8px; align-items:center; margin-top:8px; }
   .vals { padding-bottom:6px; }
   .bar { display:flex; height:8px; border-radius:4px; overflow:hidden; background:var(--divider-color); }
-  .mb { height:6px; border-radius:3px; overflow:hidden; background:var(--divider-color); }
-  .mb > div { height:6px; }
+  .mb { position:relative; height:8px; border-radius:4px; overflow:hidden; background:var(--divider-color); }
+  .mb > div { position:relative; height:8px; border-radius:4px; } .mb.offen { background:none; } .mb > i { position:absolute; inset:0 auto 0 0; border-radius:4px; opacity:.28; }
   .meld { font-size:11px; color:var(--secondary-text-color); margin-top:4px; padding:7px 0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .nz { display:grid; grid-template-columns:72px 1fr 92px; gap:8px; align-items:center; margin-top:6px; }
   .spark svg { width:100%; height:18px; display:block; }
   .bk { display:flex; align-items:center; gap:6px; min-height:40px; padding-right:8px; margin-top:4px; border-top:1px solid var(--divider-color); } .kopf + .bk { border-top:0; }
   .bt { flex:1; font-size:13px; font-weight:600; } .bi { font-size:12px; color:var(--secondary-text-color); } .bb { padding-bottom:6px; }
   .maxbar { position:relative; display:flex; height:12px; border-radius:3px; background:var(--divider-color); }
-  .ueber { position:absolute; right:0; top:0; bottom:0; background:repeating-linear-gradient(45deg,rgba(255,91,91,.45) 0 4px,transparent 4px 8px); }
+  .ueber { position:absolute; top:0; bottom:0; background:repeating-linear-gradient(45deg,rgba(255,91,91,.45) 0 4px,transparent 4px 8px); }
   .linie { position:absolute; top:-3px; bottom:-3px; width:2px; background:var(--primary-text-color); }
-  .gz { display:grid; grid-template-columns:10px 1fr 34px 34px 62px 34px; gap:6px; align-items:center; min-height:32px; }
+  .gz { display:grid; grid-template-columns:18px 10px minmax(0,1fr) 30px minmax(50px,26%) 46px 26px; gap:6px; align-items:center; min-height:30px; } .gz.ohne { grid-template-columns:10px minmax(0,1fr) 30px minmax(50px,26%) 46px 26px; }
+  .gid { font-size:11px; color:var(--secondary-text-color); opacity:.75; }
+  .mz { display:flex; justify-content:space-between; gap:8px; margin:2px 0 5px; } .mz b { font-weight:600; } .mz > :last-child { text-align:right; } .maxbar { margin-bottom:10px; overflow:visible; }
+  .ausz { display:flex; flex-wrap:wrap; align-items:center; gap:0 12px; margin-top:4px; } .ausz button { background:none; border:0; padding:0; min-height:32px; font:inherit; color:var(--secondary-text-color); }
   .gz.kopfz, .dz.kopfz { font-size:11px; color:var(--secondary-text-color); min-height:18px; }
   .farbe { width:10px; height:10px; border-radius:2px; }
   .dz { display:grid; grid-template-columns:1fr 1fr 34px 58px 58px; gap:6px; align-items:center; min-height:32px; }
@@ -1353,12 +1503,12 @@ const SC_CSS = `
   .link { font-size:12px; color:var(--link); padding:9px 0; }
   .lade, .hinweis { font-size:12px; opacity:.6; padding:8px 0; text-align:center; }
   .chart { margin-top:8px; }
-  svg.ch { display:block; overflow:visible; }
+  svg.ch { display:block; overflow:visible; pointer-events:none; }
   svg.ch text { font-size:10px; fill:var(--secondary-text-color); } svg.ch .ad { font-weight:700; fill:var(--primary-text-color); }
   svg.ch .gl { stroke:var(--divider-color); stroke-dasharray:3 3; }
   .wdt { display:flex; justify-content:space-between; align-items:baseline; gap:8px; } .wdz { font-size:18px; font-weight:600; }
   .wdb { position:relative; height:10px; border-radius:5px; background:var(--divider-color); margin-top:6px; } .wdb > div { height:10px; border-radius:5px; } .wdb i { position:absolute; top:-3px; bottom:-3px; width:2px; margin-left:-1px; background:var(--primary-text-color); }
-  .wdr { display:grid; grid-template-columns:20px 1fr auto; gap:8px; align-items:center; min-height:34px; } .wdr small { display:block; font-size:11px; } .wdn { width:20px; height:20px; border-radius:50%; background:var(--soft); display:grid; place-items:center; font-size:11px; }
+  .wdr { display:grid; grid-template-columns:20px 1fr auto; gap:8px; align-items:center; min-height:34px; } .wdr small { display:block; font-size:11px; } .wdn { width:18px; height:18px; border-radius:50%; background:var(--soft); display:inline-grid; place-items:center; font-size:11px; color:var(--primary-text-color); } .wdn.an { background:#FFC20D; color:#000; }
   .nvz { display:grid; grid-template-columns:1fr 44px 44px 44px; gap:8px; align-items:center; min-height:36px; } .nvz.kopfz { min-height:18px; font-size:11px; color:var(--secondary-text-color); } .nvz .klein { margin:0; }
   .sz.wf { grid-template-columns:minmax(100px,38%) 1fr 34px; min-height:36px; }
   .legende { display:flex; flex-wrap:wrap; gap:4px 12px; justify-content:center; font-size:11px; margin-top:4px; }
@@ -1371,22 +1521,26 @@ const SC_CSS = `
   .tt { opacity:.7; margin-bottom:2px; }
   .tz { display:flex; justify-content:space-between; gap:10px; white-space:nowrap; }
   .tz i { display:inline-block; width:8px; height:8px; border-radius:2px; margin-right:4px; }
-  .sumz { display:flex; align-items:center; gap:8px; margin:4px 0 8px; }
-  .sumz > .klein { flex:none; margin:0; }
-  .meld.rechts { margin:0; flex:1; min-width:0; text-align:right; }
+  .sumz { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:4px 0; }
+  .sumz > .klein { margin:0; }
+  .pz { display:flex; gap:6px; margin:2px 0 4px; }
+  .pc { flex:1; background:none; border:1px solid var(--divider-color); color:var(--primary-text-color); border-radius:16px; padding:4px; font:inherit; font-size:12px; min-height:30px; position:relative; white-space:nowrap; } .pc::after { content:""; position:absolute; inset:-5px 0; }
+  .pc.an { border-color:var(--acc); background:var(--acc); color:#000; font-weight:500; }
+  .zz { display:flex; align-items:center; gap:10px; height:32px; margin-top:2px; } .zm { flex:1; text-align:center; font-size:11px; color:var(--secondary-text-color); }
+  .zx { flex:none; display:flex; align-items:center; width:182px; height:26px; box-sizing:border-box; padding:0 9px; border:0; border-radius:13px; background:var(--acc); color:#000; font:inherit; font-size:11px; position:relative; white-space:nowrap; } .zx::after { content:""; position:absolute; inset:-7px 0; } .zx span { flex:1; text-align:left; } .zx b { font-size:15px; font-weight:500; }
+  .zsl { position:relative; flex:1; height:32px; cursor:grab; touch-action:pan-y; } .zsl::before { content:""; position:absolute; inset:13px 0; border-radius:3px; background:var(--divider-color); } .zsl i { position:absolute; top:10px; height:12px; border-radius:6px; background:var(--acc); pointer-events:none; } .zsl:focus-visible { outline:2px solid var(--acc); border-radius:6px; }
+  .tb { flex:none; width:40px; height:32px; padding:0; border:0; background:none; color:inherit; font-size:22px; line-height:1; cursor:pointer; } .tb:disabled { opacity:.25; }
+  .lg { background:none; border:0; padding:0; font:inherit; color:inherit; } button.lg { min-height:30px; padding:0 4px; } .lg.weg { opacity:.4; text-decoration:line-through; }
   .lg i { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:4px; vertical-align:-1px; }
 `;
 
 const SC_DLG_CSS = `
   :host { position:fixed; inset:0; z-index:9999; display:flex; align-items:center; justify-content:center; font-family:var(--paper-font-body1_-_font-family, Roboto, sans-serif); --acc:#5B9BD5; }
+  :host(.nur) > .hg, :host(.nur) > .box { display:none; }
   .hg { position:absolute; inset:0; background:rgba(0,0,0,.5); }
   .box { position:relative; background:var(--card-background-color, #fff); color:var(--primary-text-color); border-radius:16px; width:min(94vw, 460px); max-height:88vh; overflow:auto; padding:12px 14px 14px; box-sizing:border-box; font-size:13px; }
   .dk { display:flex; align-items:center; gap:8px; margin-bottom:8px; } .dt { flex:1; font-size:16px; font-weight:500; }
   .zu { background:none; border:none; color:var(--primary-text-color); cursor:pointer; width:36px; height:36px; display:flex; align-items:center; justify-content:center; padding:0; }
-  .pz { display:flex; gap:6px; margin-bottom:4px; }
-  .pc { flex:1; background:none; border:1px solid var(--divider-color); color:var(--primary-text-color); border-radius:16px; padding:4px 4px; font-size:12px; cursor:pointer; min-height:30px; }
-  .pc.an { border-color:var(--acc); background:var(--acc); color:#000; font-weight:500; }
-  .tip-n { display:flex; align-items:center; font-size:12px; height:28px; color:var(--secondary-text-color); }
   .cb { min-height:262px; } .cb.leer { display:flex; align-items:center; justify-content:center; opacity:.6; }
   .zf { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; } .zh { position:absolute; inset:0; background:rgba(0,0,0,.45); }
   .zb { position:relative; width:min(92vw, 350px); max-height:94vh; overflow:auto; box-sizing:border-box; padding:14px; border-radius:16px; background:var(--card-background-color, #fff); color:var(--primary-text-color); box-shadow:0 10px 30px #0008; font-size:14px; }
@@ -1402,7 +1556,6 @@ const SC_DLG_CSS = `
   .zw { position:relative; display:flex; justify-content:center; align-items:center; gap:8px; } .zw::before { content:""; position:absolute; inset:32px 8px; border-radius:10px; background:var(--acc); opacity:.25; pointer-events:none; }
   .wh { width:64px; height:96px; overflow-y:auto; overscroll-behavior:contain; scroll-snap-type:y mandatory; scrollbar-width:none; outline-offset:-2px; } .wh::-webkit-scrollbar { display:none; } .wh::before, .wh::after { content:""; display:block; height:32px; }
   .zb .wh button { display:block; width:100%; height:32px; scroll-snap-align:center; font-size:16px; opacity:.5; font-variant-numeric:tabular-nums; } .zb .wh .sel { opacity:1; font-size:19px; font-weight:700; }
-  .tb { flex:none; width:36px; height:28px; padding:0; border:0; background:none; color:inherit; font-size:22px; line-height:1; cursor:pointer; } .tb:disabled { opacity:.25; } .tip-n span { flex:1; text-align:center; }
   .mi { width:100%; margin-top:8px; background:none; border:1px solid var(--divider-color); color:var(--primary-text-color); border-radius:8px; padding:8px; font-size:13px; cursor:pointer; }
   .ez { display:flex; justify-content:space-between; align-items:center; min-height:38px; border-bottom:1px solid var(--divider-color); }
   .knopfe { display:grid; gap:8px; margin-top:16px; }
@@ -1444,7 +1597,7 @@ const SC_LIMITS = [
   ['RAM', [['ram_free_warn', 'frei: gelb unter GB', 0.5], ['ram_free_crit', 'frei: rot unter GB', 0.5]]],
   ['CPU', [['cpu_warn', 'gelb ab %'], ['cpu_crit', 'rot ab %']]],
   ['Speicher', [['storage_warn', 'gelb ab %'], ['storage_crit', 'rot ab %']]],
-  ['Gäste', [['guest_cpu_warn', 'CPU: rot ab %'], ['guest_ram_crit', 'RAM: rot ab %']]],
+  ['Gäste', [['guest_cpu_warn', 'CPU: rot ab %'], ['guest_ram_warn', 'RAM: gelb ab %'], ['guest_ram_crit', 'RAM: rot ab %']]],
   ['Backup und Laufwerke', [['backup_max_age', 'Backup: rot nach h'], ['drive_temp_warn', 'Laufwerk: rot ab °C']]],
 ];
 
@@ -1567,7 +1720,7 @@ class ServerCardEditor extends HTMLElement {
         <em>Name</em>${this._text(`data-item="name" ${a}`, x.name, k === 'guests' ? x.key : '')}
         <em>Kurzname in der Karte ${this._info(`short${k}${i}`)}</em>${this._help(`short${k}${i}`, 'Steht nur in der Zeile der Karte, Pop-ups und Diagramme zeigen den Namen. Ein senkrechter Strich | setzt den Zeilenumbruch selbst: Medien|server ergibt Medien- und server, Kleiner|Speicher zwei Zeilen ohne Bindestrich.')}${this._text(`data-item="short" ${a}`, x.short, scPlain(this._itemTitle(k, x)))}
         ${k === 'network' ? `<em>Kürzel in der Kurzinfo (z. B. ↓)</em>${this._text(`data-item="symbol" ${a}`, x.symbol, this._items(k).length === 2 ? ['↓', '↑'][i] : x.name)}` : ''}
-        ${k === 'guests' ? `<em>Art</em>${this._chips(`data-itemv="kind" ${a}`, x.kind || '', [['', 'Automatisch'], ['vm', 'VM'], ['ct', 'Container']])}` : ''}
+        ${k === 'guests' ? `<em>Art</em>${this._chips(`data-itemv="kind" ${a}`, x.kind || '', [['', 'Automatisch'], ['vm', 'VM'], ['ct', 'Container']])}${this._stageChips(a, x)}` : ''}
         ${L.f.length ? this._form(`${k}:${i}`) : ''}${L.color ? this._color(k, i, x) : ''}
         <div class="acts"><button data-del ${a} class="del">${L.one} entfernen</button></div></div>` : '';
       return `<div class="card${open ? ' open' : ''}" data-row="${i}" data-k="${k}"><div class="line"><button class="grip" aria-label="Verschieben">&#8801;</button>
@@ -1575,6 +1728,12 @@ class ServerCardEditor extends HTMLElement {
     }).join('');
     return `${this._undoBar(k)}<div class="list">${rows || `<p>Noch nichts eingetragen, der Bereich ${L.title} erscheint dann nicht.</p>`}</div>
       ${k === 'guests' ? `<button class="add" data-find>Gäste automatisch suchen</button>${this._msg ? `<p class="msg">${scEsc(this._msg)}</p>` : ''}` : ''}<button class="add" data-new="${k}">${L.one} hinzufügen</button>`;
+  }
+  // Zuordnung zur Stufe des RAM-Wächters, nötig wenn die Namen abweichen
+  _stageChips(a, x) {
+    const st = this._hass?.states?.[this._c.watcher.entity]?.attributes?.stufen;
+    if (!Array.isArray(st) || !st.length) return '';
+    return `<em>Stufe beim RAM-Wächter</em>${this._chips(`data-itemv="stage" ${a}`, x.stage || '', [['', 'Automatisch'], ...st.map((s, i) => [s.name, `${i + 1} ${scEsc(s.name)}`])], true)}`;
   }
   _tabLists() {
     const c = this._c, n = (k) => { const l = this._items(k).length; return l ? `${l} ${l === 1 ? 'Eintrag' : 'Einträge'}` : 'nicht genutzt'; };

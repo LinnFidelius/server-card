@@ -16,11 +16,12 @@ Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox)
 - Kopfzeile mit Status, Laufzeit, Temperatur, Backup-Alter und Update-Hinweis; Warnsymbole erscheinen nur bei Problemen (wenig RAM frei, Speicher fast voll, Backup zu alt, Laufwerk auffällig)
 - CPU- und RAM-Zeile; beim Hypervisor zeigt der RAM-Balken je laufendem Gast ein Segment in dessen Farbe
 - Verlauf für CPU, RAM, Temperatur und Netzwerk mit einstellbarem Zeitraum (Standard 24 h), eigene Diagramme ohne weitere Karten; Tippen oder Ziehen im Diagramm zeigt die Werte an dieser Stelle
+- Alle Verläufe mit Zeitauswahl (frei, 1 Monat, 7 Tage, 1 Tag, 1 Stunde) und Zoom: zwei Finger bzw. Strg + Mausrad, ein Slider verschiebt den Ausschnitt, × hebt den Zoom auf; CPU, RAM und Temperatur zoomen gemeinsam. Tippen auf die Legende blendet einzelne Linien aus
 - Beim Hypervisor zeigt der RAM-Verlauf je Gast eine gestapelte Fläche in dessen Farbe, dazu den Rest des Hosts
 - Meldungszeile (z. B. ein `input_text` einer Automation), Tippen zeigt die letzten Meldungen
 - Netzwerk: Live-Zeilen mit Minikurve, Einheiten werden automatisch umgerechnet (z. B. kB/s → Mbit/s), Verlauf mit getrennten y-Achsen
-- Gäste: Maximalbelegung mit Überbuchungs-Anzeige, Zeile je Gast mit CPU, RAM, GB und Laufzeit; Tippen öffnet Starten, Herunterfahren (nur VM), Neustart und Stoppen mit Rückfrage
-- RAM-Wächter: freier RAM mit Schwelle, Reihenfolge beim Pausieren, welche Gäste gerade pausiert oder bis zum Folgetag gesperrt sind
+- Gäste: genutzter RAM und Maximalbelegung mit Überbuchung, Zeile je Gast mit CPU, genutztem RAM, Limit und was davon frei ist; ausgeschaltete Gäste stehen gesammelt in einer Zeile; Tippen öffnet Starten, Herunterfahren (nur VM), Neustart und Stoppen mit Rückfrage
+- RAM-Wächter direkt bei den Gästen: wie viel RAM bis zum Stopp bleibt, Nummer der Stufe am Gast, welche Gäste gerade pausiert oder bis zum Folgetag gesperrt sind
 - Netzwerk-Typ für Router bzw. Gateway: Durchsatz, verbundene Geräte je WLAN, Tabelle der Netzwerkgeräte mit CPU, Speicher, Laufzeit und Update-Hinweis
 - Laufwerke: Tabelle mit Status, Temperatur, Sektoren und Restlebensdauer; Temperaturverlauf je Laufwerk oder für alle
 - Speicher: Balken mit belegt/gesamt (GB bzw. TB) und Prozent
@@ -29,7 +30,6 @@ Eine kompakte Home-Assistant-Karte für Server: einen Hypervisor (z. B. Proxmox)
 - Tippen auf die Kopfzeile klappt die ganze Karte auf und zu, langes Drücken öffnet die Weboberfläche
 - Symbol der Kopfzeile aus den [Smart-Home-Icons](https://github.com/LinnFidelius/smart-home-icons) in sieben Formen oder aus Home Assistant; ohne installierte Smart-Home-Icons erscheint ein Symbol von Home Assistant
 - Kurzname je Eintrag mit selbst gesetztem Zeilenumbruch, lange Namen stehen zweizeilig
-- Verlauf der Laufwerke mit Zeitauswahl (frei, 1 Monat, 7 Tage, 1 Tag, 1 Stunde)
 - Helles und dunkles Design getrennt abgestimmt
 - Läuft in jedem Dashboard, auch in Strategie-Dashboards, weil keine Vorlagen in der Dashboard-Konfiguration nötig sind
 - Grafischer Editor mit Reitern, Farbauswahl und Verschieben per Griff; Gäste lassen sich automatisch suchen
@@ -157,7 +157,9 @@ Die Karte liest einen Sensor, den ein eigenes Skript auf dem Hypervisor regelmä
 | `geprueft` | Zeitpunkt der letzten Prüfung (ISO); nach 5 Minuten ohne Meldung zeigt die Karte „meldet sich nicht“ |
 | `frei_gb`, `schwelle_gb` | freier RAM und Grenze, unter der pausiert wird |
 | `version` | Version des Skripts (optional) |
-| `stufen` | Liste in der Reihenfolge des Pausierens: `name`, `ab_gb` (startet wieder ab so viel freiem RAM), `status` (`laeuft`, `gestoppt`, `gesperrt`, `aus`), `seit` (ISO) |
+| `stufen` | Liste in der Reihenfolge des Pausierens: `name`, `ab_gb` (startet wieder ab so viel freiem RAM), `status` (`laeuft`, `gestoppt`, `gesperrt`, `aus`), `seit` (ISO), optional `id` (Nummer des Gastes) |
+
+Eine Stufe gehört zu dem Gast mit gleicher Nummer oder gleichem Namen (Zusätze in Klammern zählen nicht). Weichen die Namen ab, lässt sich die Stufe im Editor beim Gast auswählen (`stage`).
 
 ## Alle Optionen
 
@@ -172,17 +174,17 @@ Die Karte liest einen Sensor, den ein eigenes Skript auf dem Hypervisor regelmä
 | `show_history` | `true` | Abschnitt „Verlauf“ für CPU/RAM; `false` blendet ihn ganz aus |
 | `state_storage` | `browser` | `browser` oder `helper` (Auf-/Zu-Zustand in den Helfern unter `helpers`) |
 | `host.*` | – | `status_entity`, `online_state`, `uptime_entity` (Zeitstempel oder Dauer), `temperature_entity`, `update_entity`, `backup_entity`, `backup_problem_entity`, `cpu_entity`, `ram_used_entity`, `ram_free_entity`, `ram_total_entity`, `ram_total` (fester Wert in GB), `ram_percent_entity`, `ram_chart_max` (Obergrenze der RAM-Achse im Verlauf in GB, 0 = automatisch auf die nächste durch 4 teilbare Zahl) |
-| `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168), `position` (`values` unter CPU/RAM oder `guests` rechts neben der Summe im Bereich Gäste) |
+| `message` | – | `entity`, `hours` (Zeitraum im Pop-up, Standard 168), `position` (`values` unter CPU/RAM oder `guests` am Ende des Bereichs Gäste) |
 | `controls` | – | `fan_entity`, `restart_entity`, `shutdown_entity` |
 | `network` | – | `unit` (Standard `Mbit/s`), `dual_axis` (Standard `true`), `mini_hours` (Standard 1), `items` mit `entity`, `name`, `short`, `symbol` (Kürzel in der Kurzinfo, bei zwei Linien automatisch ↓ und ↑), `color` |
-| `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `short`, `color`, `kind` (`vm`/`ct`, sonst automatisch) |
+| `guests` | – | `reserve`, `footer`, `running_state` (Standard `running`), `suffixes`, `items` mit `key`, `id`, `name`, `short`, `color`, `kind` (`vm`/`ct`, sonst automatisch), `stage` (Name der Stufe beim RAM-Wächter, sonst automatisch) |
 | `drives` | – | `ok_states` (Standard `normal, initialized, ok, healthy`), `items` mit `name`, `short`, `status_entity`, `temperature_entity`, `sectors_entity`, `life_entity` |
 | `storage` | – | `items` mit `name`, `short`, `entity` (Prozent), `used_entity`, `total_entity` |
 | `watcher` | – | `entity` (Sensor des RAM-Wächters, siehe unten), `name` (Standard `RAM-Wächter`) |
 | `wifi` | – | `items` mit `name`, `short`, `clients_entity` (Anzahl verbundener Geräte), `color` |
 | `devices` | – | `items` mit `name`, `short`, `status_entity`, `cpu_entity`, `ram_entity`, `uptime_entity`, `update_entity` |
 | `helpers` | – | `card` (ganze Karte), `history`, `network`, `guests`, `drives`, `storage`, `watcher`, `wifi`, `devices` (`input_boolean`) |
-| `thresholds` | siehe Editor | `ram_free_warn` 4, `ram_free_crit` 2 (GB), `cpu_warn` 75, `cpu_crit` 90, `storage_warn` 85, `storage_crit` 95, `guest_cpu_warn` 90, `guest_ram_crit` 95 (%), `backup_max_age` 26 (h), `drive_temp_warn` 55 (°C) |
+| `thresholds` | siehe Editor | `ram_free_warn` 4, `ram_free_crit` 2 (GB), `cpu_warn` 75, `cpu_crit` 90, `storage_warn` 85, `storage_crit` 95, `guest_cpu_warn` 90, `guest_ram_warn` 90, `guest_ram_crit` 95 (%), `backup_max_age` 26 (h), `drive_temp_warn` 55 (°C) |
 
 `short` ist der Kurzname in der Karte; ein `|` setzt den Zeilenumbruch, z. B. `Medien|server`.
 
